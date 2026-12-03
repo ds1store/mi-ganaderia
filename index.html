@@ -1,0 +1,2665 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mi Ganadería — Gestión Ganadera</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore-compat.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            pasture: {
+              50: '#f2f9f4',
+              100: '#e0f1e5',
+              200: '#c2e2cc',
+              300: '#97cca9',
+              400: '#64ae7e',
+              500: '#3f905d',
+              600: '#2e7349',
+              700: '#275c3c',
+              800: '#224a33',
+              900: '#1d3e2c',
+              950: '#0f2318',
+            },
+            earth: {
+              50: '#faf7f2',
+              100: '#f3ece0',
+              200: '#e6d7c0',
+              300: '#d5bd98',
+              400: '#c29e6d',
+              500: '#b2854e',
+              600: '#a37242',
+              700: '#885c37',
+              800: '#6e4b30',
+              900: '#5a3f2a',
+              950: '#302014',
+            },
+            cream: {
+              50: '#fcfbf8',
+              100: '#f7f4ec',
+            },
+          },
+          boxShadow: {
+            card: '0 6px 20px -4px rgba(34, 74, 51, 0.08), 0 2px 6px -1px rgba(110, 75, 48, 0.06)',
+            float: '0 10px 25px -5px rgba(46, 115, 73, 0.35)',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #fcfbf8;
+      color: #1d3e2c;
+      overflow-x: hidden;
+    }
+    .btn-touch {
+      min-height: 48px;
+      transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn-touch:active {
+      transform: scale(0.98);
+    }
+    .input-field {
+      width: 100%;
+      min-height: 48px;
+      padding: 0.7rem 0.95rem;
+      border-radius: 0.875rem;
+      border: 1.5px solid #d5bd98;
+      background-color: #ffffff;
+      color: #1d3e2c;
+      font-size: 1rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .input-field:focus {
+      outline: none;
+      border-color: #2e7349;
+      box-shadow: 0 0 0 3px rgba(62, 144, 93, 0.16);
+    }
+    .safe-bottom {
+      padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    }
+  </style>
+</head>
+<body class="bg-cream-50 text-pasture-900 antialiased selection:bg-pasture-200 selection:text-pasture-950">
+  <div id="app" class="min-h-dvh w-full"></div>
+
+  <div id="modal-backdrop" class="fixed inset-0 z-50 hidden items-center justify-center bg-pasture-950/60 backdrop-blur-[2px] p-4">
+    <div id="modal-card" class="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl border border-earth-200"></div>
+  </div>
+
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 w-[92%] max-w-md pointer-events-none"></div>
+
+  <script>
+    var STORAGE_KEYS = {
+      USERS: 'miganaderia_v1_users',
+      SESSION: 'miganaderia_v1_session',
+      ANIMALS: 'miganaderia_v1_animals',
+      VACCINES: 'miganaderia_v1_vaccines',
+      BIRTHS: 'miganaderia_v1_births',
+      FIREBASE_CONFIG: 'miganaderia_v1_firebase_meta',
+      SITE_CONFIG: 'miganaderia_v1_site_config',
+      ADMIN_PASS: 'miganaderia_v1_admin_pass'
+    };
+
+    var DEFAULT_SITE_CONFIG = {
+      appName: 'Mi Ganadería',
+      tagline: 'Lleva el control de tu ganado desde donde estés',
+      badgeText: 'Gestión de Campo · Simple y Rápida',
+      welcomeHighlightTitle: 'Todo en un solo lugar',
+      announcementBanner: '',
+      breeds: [
+        'Brahman',
+        'Gyr',
+        'Girolando',
+        'Holstein',
+        'Jersey',
+        'Simmental',
+        'Normando',
+        'Charolais',
+        'Angus',
+        'Criollo / Mestizo'
+      ],
+      vaccines: [
+        'Fiebre Aftosa',
+        'Triple Bovina (Carbón / Edema)',
+        'Brucelosis',
+        'Rabia Paralítica Bovina',
+        'IBR / DVB / Leptospira',
+        'Desparasitación interna/externa'
+      ]
+    };
+
+    var StorageService = {
+      mode: 'localStorage',
+      db: null,
+      auth: null,
+      unsubConfig: null,
+      unsubUsers: null,
+      unsubAnimals: null,
+      unsubVaccines: null,
+      unsubBirths: null,
+      syncingFromCloud: false,
+
+      _read: function(key, fallback) {
+        try {
+          var raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (err) {
+          console.error('Error leyendo almacenamiento local:', key, err);
+          return fallback;
+        }
+      },
+
+      _write: function(key, value) {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+          return true;
+        } catch (err) {
+          console.error('Error escribiendo almacenamiento local:', key, err);
+          showToast('Espacio de almacenamiento lleno o no disponible. Intenta reducir el tamaño de las fotos.', 'error');
+          return false;
+        }
+      },
+
+      getSiteConfig: function() {
+        var saved = this._read(STORAGE_KEYS.SITE_CONFIG, null) || {};
+        var breeds = Array.isArray(saved.breeds) && saved.breeds.length ? saved.breeds : DEFAULT_SITE_CONFIG.breeds;
+        var vaccines = Array.isArray(saved.vaccines) && saved.vaccines.length ? saved.vaccines : DEFAULT_SITE_CONFIG.vaccines;
+        return {
+          appName: saved.appName || DEFAULT_SITE_CONFIG.appName,
+          tagline: saved.tagline || DEFAULT_SITE_CONFIG.tagline,
+          badgeText: saved.badgeText || DEFAULT_SITE_CONFIG.badgeText,
+          welcomeHighlightTitle: saved.welcomeHighlightTitle || DEFAULT_SITE_CONFIG.welcomeHighlightTitle,
+          announcementBanner: saved.announcementBanner || '',
+          breeds: breeds,
+          vaccines: vaccines,
+          updatedAt: saved.updatedAt || null
+        };
+      },
+
+      saveSiteConfig: function(newConfig, pushCloud) {
+        if (pushCloud === undefined) pushCloud = true;
+        var current = this.getSiteConfig();
+        var merged = {
+          appName: newConfig.appName !== undefined ? newConfig.appName : current.appName,
+          tagline: newConfig.tagline !== undefined ? newConfig.tagline : current.tagline,
+          badgeText: newConfig.badgeText !== undefined ? newConfig.badgeText : current.badgeText,
+          welcomeHighlightTitle: newConfig.welcomeHighlightTitle !== undefined ? newConfig.welcomeHighlightTitle : current.welcomeHighlightTitle,
+          announcementBanner: newConfig.announcementBanner !== undefined ? newConfig.announcementBanner : current.announcementBanner,
+          breeds: newConfig.breeds !== undefined ? newConfig.breeds : current.breeds,
+          vaccines: newConfig.vaccines !== undefined ? newConfig.vaccines : current.vaccines,
+          updatedAt: new Date().toISOString()
+        };
+        this._write(STORAGE_KEYS.SITE_CONFIG, merged);
+        if (pushCloud && !this.syncingFromCloud) {
+          this._pushDocument('site_config', 'global', merged);
+        }
+        return merged;
+      },
+
+      getAdminCode: function() {
+        return this._read(STORAGE_KEYS.ADMIN_PASS, 'AdminCampo2026');
+      },
+
+      setAdminCode: function(newCode) {
+        var clean = String(newCode || '').trim() || 'AdminCampo2026';
+        return this._write(STORAGE_KEYS.ADMIN_PASS, clean);
+      },
+
+      _getCloudCollection: function(colName) {
+        var meta = this.getFirebaseMeta();
+        if (!this.db || !meta || !meta.projectId) return null;
+        var appId = (meta.appId || meta.projectId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        return this.db.collection('artifacts').doc(appId).collection('public').doc('data').collection(colName);
+      },
+
+      _pushDocument: function(colName, docId, payload) {
+        var col = this._getCloudCollection(colName);
+        if (!col) return Promise.resolve();
+        return col.doc(docId).set(payload, { merge: true }).catch(function(err) {
+          console.warn('No se pudo sincronizar con la nube:', colName, docId, err);
+        });
+      },
+
+      _deleteCloudDocument: function(colName, docId) {
+        var col = this._getCloudCollection(colName);
+        if (!col) return Promise.resolve();
+        return col.doc(docId).delete().catch(function(err) {
+          console.warn('No se pudo eliminar en la nube:', colName, docId, err);
+        });
+      },
+
+      initCloudSync: async function(customMeta) {
+        var meta = customMeta || this.getFirebaseMeta();
+        if (!meta || !meta.apiKey || !meta.projectId) {
+          this.mode = 'localStorage';
+          return { ok: false, reason: 'missing_config' };
+        }
+        if (!window.firebase) {
+          this.mode = 'localStorage';
+          return { ok: false, reason: 'sdk_unavailable' };
+        }
+
+        try {
+          var cleanProjectId = meta.projectId.trim();
+          var firebaseConfig = {
+            apiKey: meta.apiKey.trim(),
+            authDomain: (meta.authDomain || (cleanProjectId + '.firebaseapp.com')).trim(),
+            projectId: cleanProjectId
+          };
+          if ((meta.appId || '').trim()) {
+            firebaseConfig.appId = meta.appId.trim();
+          }
+
+          var appName = 'MiGanaderiaCloudApp';
+          var existingApp = window.firebase.apps.find(function(a) { return a.name === appName; });
+          var app = existingApp || window.firebase.initializeApp(firebaseConfig, appName);
+
+          this.auth = app.auth();
+          this.db = app.firestore();
+
+          if (!this.auth.currentUser) {
+            await this.auth.signInAnonymously();
+          }
+
+          var unsubKeys = ['unsubConfig', 'unsubUsers', 'unsubAnimals', 'unsubVaccines', 'unsubBirths'];
+          for (var i = 0; i < unsubKeys.length; i++) {
+            if (typeof this[unsubKeys[i]] === 'function') {
+              this[unsubKeys[i]]();
+            }
+          }
+
+          var self = this;
+          this.unsubConfig = this._getCloudCollection('site_config').doc('global').onSnapshot(function(docSnap) {
+            if (!docSnap.exists) return;
+            self.syncingFromCloud = true;
+            var cloudCfg = docSnap.data() || {};
+            self._write(STORAGE_KEYS.SITE_CONFIG, {
+              appName: cloudCfg.appName || DEFAULT_SITE_CONFIG.appName,
+              tagline: cloudCfg.tagline || DEFAULT_SITE_CONFIG.tagline,
+              badgeText: cloudCfg.badgeText || DEFAULT_SITE_CONFIG.badgeText,
+              welcomeHighlightTitle: cloudCfg.welcomeHighlightTitle || DEFAULT_SITE_CONFIG.welcomeHighlightTitle,
+              announcementBanner: cloudCfg.announcementBanner || '',
+              breeds: Array.isArray(cloudCfg.breeds) && cloudCfg.breeds.length ? cloudCfg.breeds : DEFAULT_SITE_CONFIG.breeds,
+              vaccines: Array.isArray(cloudCfg.vaccines) && cloudCfg.vaccines.length ? cloudCfg.vaccines : DEFAULT_SITE_CONFIG.vaccines,
+              updatedAt: cloudCfg.updatedAt || null
+            });
+            self.syncingFromCloud = false;
+            if (typeof renderApp === 'function') renderApp();
+          });
+
+          this.unsubUsers = this._getCloudCollection('users').onSnapshot(function(snap) {
+            self.syncingFromCloud = true;
+            var list = [];
+            snap.forEach(function(d) {
+              var item = d.data() || {};
+              item.id = item.id || d.id;
+              list.push(item);
+            });
+            self._write(STORAGE_KEYS.USERS, list);
+            self.syncingFromCloud = false;
+            if (typeof renderApp === 'function' && AppState.screen === 'admin') renderApp();
+          });
+
+          this.unsubAnimals = this._getCloudCollection('animals').onSnapshot(function(snap) {
+            self.syncingFromCloud = true;
+            var list = [];
+            snap.forEach(function(d) {
+              var item = d.data() || {};
+              item.id = item.id || d.id;
+              list.push(item);
+            });
+            self._write(STORAGE_KEYS.ANIMALS, list);
+            self.syncingFromCloud = false;
+            if (typeof renderApp === 'function') renderApp();
+          });
+
+          this.unsubVaccines = this._getCloudCollection('vaccines').onSnapshot(function(snap) {
+            self.syncingFromCloud = true;
+            var list = [];
+            snap.forEach(function(d) {
+              var item = d.data() || {};
+              item.id = item.id || d.id;
+              list.push(item);
+            });
+            self._write(STORAGE_KEYS.VACCINES, list);
+            self.syncingFromCloud = false;
+            if (typeof renderApp === 'function') renderApp();
+          });
+
+          this.unsubBirths = this._getCloudCollection('births').onSnapshot(function(snap) {
+            self.syncingFromCloud = true;
+            var list = [];
+            snap.forEach(function(d) {
+              var item = d.data() || {};
+              item.id = item.id || d.id;
+              list.push(item);
+            });
+            self._write(STORAGE_KEYS.BIRTHS, list);
+            self.syncingFromCloud = false;
+            if (typeof renderApp === 'function') renderApp();
+          });
+
+          this.mode = 'firebase-sync';
+          return { ok: true };
+        } catch (err) {
+          console.error('Error conectando sincronización en la nube:', err);
+          this.mode = 'localStorage';
+          return { ok: false, error: err.message };
+        }
+      },
+
+      pushAllLocalToCloud: async function() {
+        if (this.mode !== 'firebase-sync') {
+          var conn = await this.initCloudSync();
+          if (!conn.ok) {
+            return { ok: false, error: 'Configura primero API Key y Project ID para sincronizar entre dispositivos.' };
+          }
+        }
+        try {
+          await this._pushDocument('site_config', 'global', this.getSiteConfig());
+          var users = this.getUsers();
+          for (var i = 0; i < users.length; i++) {
+            await this._pushDocument('users', users[i].id, users[i]);
+          }
+          var animals = this._read(STORAGE_KEYS.ANIMALS, []);
+          for (var j = 0; j < animals.length; j++) {
+            await this._pushDocument('animals', animals[j].id, animals[j]);
+          }
+          var vaccines = this._read(STORAGE_KEYS.VACCINES, []);
+          for (var k = 0; k < vaccines.length; k++) {
+            await this._pushDocument('vaccines', vaccines[k].id, vaccines[k]);
+          }
+          var births = this._read(STORAGE_KEYS.BIRTHS, []);
+          for (var m = 0; m < births.length; m++) {
+            await this._pushDocument('births', births[m].id, births[m]);
+          }
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, error: err.message };
+        }
+      },
+
+      getUsers: function() {
+        return this._read(STORAGE_KEYS.USERS, []);
+      },
+
+      saveUsers: function(users) {
+        return this._write(STORAGE_KEYS.USERS, users);
+      },
+
+      deleteUserById: function(userId) {
+        var users = this.getUsers().filter(function(u) { return u.id !== userId; });
+        this.saveUsers(users);
+        var animals = this._read(STORAGE_KEYS.ANIMALS, []).filter(function(a) { return a.ownerId !== userId; });
+        var vaccines = this._read(STORAGE_KEYS.VACCINES, []).filter(function(v) { return v.ownerId !== userId; });
+        var births = this._read(STORAGE_KEYS.BIRTHS, []).filter(function(b) { return b.ownerId !== userId; });
+        this._write(STORAGE_KEYS.ANIMALS, animals);
+        this._write(STORAGE_KEYS.VACCINES, vaccines);
+        this._write(STORAGE_KEYS.BIRTHS, births);
+        if (this.getCurrentUserId() === userId) {
+          this.logout();
+        }
+        if (!this.syncingFromCloud) {
+          this._deleteCloudDocument('users', userId);
+        }
+      },
+
+      getCurrentUserId: function() {
+        return this._read(STORAGE_KEYS.SESSION, null);
+      },
+
+      setCurrentUserId: function(userId) {
+        if (userId) {
+          return this._write(STORAGE_KEYS.SESSION, userId);
+        }
+        localStorage.removeItem(STORAGE_KEYS.SESSION);
+        return true;
+      },
+
+      getCurrentUser: function() {
+        var uid = this.getCurrentUserId();
+        if (!uid) return null;
+        var users = this.getUsers();
+        for (var i = 0; i < users.length; i++) {
+          if (users[i].id === uid) return users[i];
+        }
+        return null;
+      },
+
+      registerUser: async function(data) {
+        var cleanEmail = data.email.trim().toLowerCase();
+        var users = this.getUsers();
+        var exists = users.some(function(u) { return u.email.toLowerCase() === cleanEmail; });
+        if (exists) {
+          return { ok: false, error: 'Ya existe una cuenta registrada con ese correo electrónico.' };
+        }
+        var newUser = {
+          id: 'usr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          name: data.name.trim(),
+          email: cleanEmail,
+          phone: data.phone.trim(),
+          password: btoa(unescape(encodeURIComponent(data.password))),
+          createdAt: new Date().toISOString()
+        };
+        users.push(newUser);
+        this.saveUsers(users);
+        this.setCurrentUserId(newUser.id);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('users', newUser.id, newUser);
+        }
+        return { ok: true, user: newUser };
+      },
+
+      loginUser: async function(email, password) {
+        var cleanEmail = email.trim().toLowerCase();
+        var encoded = btoa(unescape(encodeURIComponent(password)));
+        var users = this.getUsers();
+        var matched = null;
+        for (var i = 0; i < users.length; i++) {
+          if (users[i].email.toLowerCase() === cleanEmail && users[i].password === encoded) {
+            matched = users[i];
+            break;
+          }
+        }
+        if (!matched) {
+          return { ok: false, error: 'Correo o contraseña incorrectos.' };
+        }
+        this.setCurrentUserId(matched.id);
+        return { ok: true, user: matched };
+      },
+
+      updateProfile: async function(userId, data) {
+        var users = this.getUsers();
+        var idx = -1;
+        for (var i = 0; i < users.length; i++) {
+          if (users[i].id === userId) {
+            idx = i;
+            break;
+          }
+        }
+        if (idx === -1) return { ok: false, error: 'Usuario no encontrado.' };
+        var cleanEmail = data.email.trim().toLowerCase();
+        var emailTaken = users.some(function(u) { return u.id !== userId && u.email.toLowerCase() === cleanEmail; });
+        if (emailTaken) {
+          return { ok: false, error: 'Ese correo ya está en uso por otra cuenta.' };
+        }
+        users[idx].name = data.name.trim();
+        users[idx].phone = data.phone.trim();
+        users[idx].email = cleanEmail;
+        this.saveUsers(users);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('users', users[idx].id, users[idx]);
+        }
+        return { ok: true, user: users[idx] };
+      },
+
+      resetPasswordByEmail: function(email, newPassword) {
+        var cleanEmail = email.trim().toLowerCase();
+        var users = this.getUsers();
+        var idx = -1;
+        for (var i = 0; i < users.length; i++) {
+          if (users[i].email.toLowerCase() === cleanEmail) {
+            idx = i;
+            break;
+          }
+        }
+        if (idx === -1) {
+          return { ok: false, error: 'No encontramos ninguna cuenta con ese correo.' };
+        }
+        users[idx].password = btoa(unescape(encodeURIComponent(newPassword)));
+        this.saveUsers(users);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('users', users[idx].id, users[idx]);
+        }
+        return { ok: true };
+      },
+
+      logout: function() {
+        this.setCurrentUserId(null);
+      },
+
+      getAnimals: function(ownerId) {
+        var all = this._read(STORAGE_KEYS.ANIMALS, []);
+        return all.filter(function(a) { return a.ownerId === ownerId; });
+      },
+
+      saveAnimal: function(ownerId, animalData) {
+        var all = this._read(STORAGE_KEYS.ANIMALS, []);
+        if (animalData.id) {
+          var idx = -1;
+          for (var i = 0; i < all.length; i++) {
+            if (all[i].id === animalData.id && all[i].ownerId === ownerId) {
+              idx = i;
+              break;
+            }
+          }
+          if (idx !== -1) {
+            var updated = Object.assign({}, all[idx], animalData, { updatedAt: new Date().toISOString() });
+            all[idx] = updated;
+            this._write(STORAGE_KEYS.ANIMALS, all);
+            if (!this.syncingFromCloud) {
+              this._pushDocument('animals', updated.id, updated);
+            }
+            return updated;
+          }
+        }
+        var created = Object.assign({}, animalData, {
+          id: 'ani_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          ownerId: ownerId,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        });
+        all.push(created);
+        this._write(STORAGE_KEYS.ANIMALS, all);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('animals', created.id, created);
+        }
+        return created;
+      },
+
+      deleteAnimal: function(ownerId, animalId) {
+        var allAnimals = this._read(STORAGE_KEYS.ANIMALS, []).filter(function(a) {
+          return !(a.id === animalId && a.ownerId === ownerId);
+        });
+        var allVaccines = this._read(STORAGE_KEYS.VACCINES, []).filter(function(v) {
+          return !(v.animalId === animalId && v.ownerId === ownerId);
+        });
+        var allBirths = this._read(STORAGE_KEYS.BIRTHS, []).filter(function(b) {
+          return !(b.motherId === animalId && b.ownerId === ownerId);
+        });
+        this._write(STORAGE_KEYS.ANIMALS, allAnimals);
+        this._write(STORAGE_KEYS.VACCINES, allVaccines);
+        this._write(STORAGE_KEYS.BIRTHS, allBirths);
+        if (!this.syncingFromCloud) {
+          this._deleteCloudDocument('animals', animalId);
+        }
+      },
+
+      getVaccines: function(ownerId, animalId) {
+        if (animalId === undefined) animalId = null;
+        var all = this._read(STORAGE_KEYS.VACCINES, []).filter(function(v) { return v.ownerId === ownerId; });
+        return animalId ? all.filter(function(v) { return v.animalId === animalId; }) : all;
+      },
+
+      addVaccine: function(ownerId, vaccineData) {
+        var all = this._read(STORAGE_KEYS.VACCINES, []);
+        var record = Object.assign({}, vaccineData, {
+          id: 'vac_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          ownerId: ownerId,
+          createdAt: new Date().toISOString()
+        });
+        all.unshift(record);
+        this._write(STORAGE_KEYS.VACCINES, all);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('vaccines', record.id, record);
+        }
+        return record;
+      },
+
+      getBirths: function(ownerId, motherId) {
+        if (motherId === undefined) motherId = null;
+        var all = this._read(STORAGE_KEYS.BIRTHS, []).filter(function(b) { return b.ownerId === ownerId; });
+        return motherId ? all.filter(function(b) { return b.motherId === motherId; }) : all;
+      },
+
+      addBirth: function(ownerId, birthData) {
+        var all = this._read(STORAGE_KEYS.BIRTHS, []);
+        var record = Object.assign({}, birthData, {
+          id: 'par_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          ownerId: ownerId,
+          createdAt: new Date().toISOString()
+        });
+        all.unshift(record);
+        this._write(STORAGE_KEYS.BIRTHS, all);
+        if (!this.syncingFromCloud) {
+          this._pushDocument('births', record.id, record);
+        }
+        return record;
+      },
+
+      exportUserBackup: function(ownerId) {
+        var users = this.getUsers();
+        var user = null;
+        for (var i = 0; i < users.length; i++) {
+          if (users[i].id === ownerId) {
+            user = users[i];
+            break;
+          }
+        }
+        return JSON.stringify({
+          app: this.getSiteConfig().appName,
+          exportedAt: new Date().toISOString(),
+          provider: this.mode,
+          siteConfig: this.getSiteConfig(),
+          user: user ? { id: user.id, name: user.name, email: user.email, phone: user.phone } : null,
+          animals: this.getAnimals(ownerId),
+          vaccines: this.getVaccines(ownerId),
+          births: this.getBirths(ownerId)
+        }, null, 2);
+      },
+
+      getFirebaseMeta: function() {
+        return this._read(STORAGE_KEYS.FIREBASE_CONFIG, {
+          apiKey: '',
+          authDomain: '',
+          projectId: '',
+          appId: '',
+          enabled: false
+        });
+      },
+
+      saveFirebaseMeta: function(meta) {
+        var merged = Object.assign({}, this.getFirebaseMeta(), meta);
+        this._write(STORAGE_KEYS.FIREBASE_CONFIG, merged);
+        return merged;
+      },
+
+      seedDemoDataForUser: function(userId) {
+        if (this.getAnimals(userId).length > 0) return;
+        var today = new Date();
+        function daysAgoStr(days) {
+          var d = new Date(today.getTime() - days * 86400000);
+          return d.toISOString().slice(0, 10);
+        }
+        function daysFromNowStr(days) {
+          var d = new Date(today.getTime() + days * 86400000);
+          return d.toISOString().slice(0, 10);
+        }
+
+        var a1 = this.saveAnimal(userId, {
+          codeName: 'Lucero · #104',
+          breed: 'Girolando',
+          birthDate: daysAgoStr(1120),
+          sex: 'Hembra',
+          photo: '',
+          notes: 'Buena productora en potrero alto, dócil al ordeño.'
+        });
+
+        var a2 = this.saveAnimal(userId, {
+          codeName: 'Sultán · #208',
+          breed: 'Brahman',
+          birthDate: daysAgoStr(760),
+          sex: 'Macho',
+          photo: '',
+          notes: 'Reproductor joven con buen aplomo y ganancia de peso.'
+        });
+
+        var a3 = this.saveAnimal(userId, {
+          codeName: 'Paloma · #312',
+          breed: 'Gyr',
+          birthDate: daysAgoStr(240),
+          sex: 'Hembra',
+          photo: '',
+          notes: 'Ternera de levante en buen estado corporal.'
+        });
+
+        this.addVaccine(userId, {
+          animalId: a1.id,
+          vaccineName: 'Fiebre Aftosa',
+          appliedDate: daysAgoStr(170),
+          nextDoseDate: daysFromNowStr(10),
+          dose: '2 ml SC',
+          appliedBy: 'Dr. Mendoza',
+          notes: 'Refuerzo semestral del hato.'
+        });
+
+        this.addVaccine(userId, {
+          animalId: a2.id,
+          vaccineName: 'Triple Bovina (Carbón / Edema)',
+          appliedDate: daysAgoStr(195),
+          nextDoseDate: daysAgoStr(-12),
+          dose: '5 ml IM',
+          appliedBy: 'Don Raúl',
+          notes: 'Aplicada en manga.'
+        });
+
+        this.addVaccine(userId, {
+          animalId: a3.id,
+          vaccineName: 'Desparasitación interna/externa',
+          appliedDate: daysAgoStr(20),
+          nextDoseDate: daysFromNowStr(70),
+          dose: '1 ml / 50 kg',
+          appliedBy: 'Dr. Mendoza',
+          notes: 'Control preventivo de levante.'
+        });
+
+        this.addBirth(userId, {
+          motherId: a1.id,
+          birthDate: daysAgoStr(65),
+          calvesCount: 1,
+          calvesNames: ['Lucerito #401'],
+          status: 'Normal',
+          notes: 'Parto sin complicaciones en pastura.'
+        });
+      }
+    };
+
+    function calculateAgeInfo(birthDateStr) {
+      if (!birthDateStr) return { text: 'Sin fecha', months: 0, years: 0 };
+      var parts = birthDateStr.split('-');
+      if (parts.length !== 3) return { text: 'Fecha inválida', months: 0, years: 0 };
+      var birth = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      var now = new Date();
+      if (isNaN(birth.getTime()) || birth > now) {
+        return { text: 'Recién nacido / Hoy', months: 0, years: 0 };
+      }
+
+      var years = now.getFullYear() - birth.getFullYear();
+      var months = now.getMonth() - birth.getMonth();
+      var days = now.getDate() - birth.getDate();
+
+      if (days < 0) {
+        months -= 1;
+        var prevMonthLastDay = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
+        days += prevMonthLastDay;
+      }
+      if (months < 0) {
+        years -= 1;
+        months += 12;
+      }
+
+      var totalMonths = years * 12 + months;
+      var text = '';
+      if (years > 0 && months > 0) {
+        text = years + (years === 1 ? ' año ' : ' años ') + months + (months === 1 ? ' mes' : ' meses');
+      } else if (years > 0) {
+        text = years + (years === 1 ? ' año' : ' años');
+      } else if (months > 0) {
+        text = months + (months === 1 ? ' mes' : ' meses') + (days > 0 ? ' · ' + days + 'd' : '');
+      } else {
+        text = days + (days === 1 ? ' día' : ' días');
+      }
+
+      return { text: text, months: totalMonths, years: years };
+    }
+
+    function getVaccineStatus(nextDoseDateStr) {
+      if (!nextDoseDateStr) {
+        return { key: 'none', label: 'Sin próxima dosis', badgeClass: 'bg-earth-100 text-earth-800', daysDiff: null };
+      }
+      var parts = nextDoseDateStr.split('-');
+      if (parts.length !== 3) {
+        return { key: 'none', label: 'Fecha no definida', badgeClass: 'bg-earth-100 text-earth-800', daysDiff: null };
+      }
+      var target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      var now = new Date();
+      var todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      var diffDays = Math.round((target - todayMidnight) / 86400000);
+
+      if (diffDays < 0) {
+        var absD = Math.abs(diffDays);
+        return {
+          key: 'overdue',
+          label: 'Vencida hace ' + absD + (absD === 1 ? ' día' : ' días'),
+          badgeClass: 'bg-red-100 text-red-800 border border-red-200',
+          daysDiff: diffDays
+        };
+      }
+      if (diffDays === 0) {
+        return {
+          key: 'soon',
+          label: '¡Toca HOY!',
+          badgeClass: 'bg-amber-100 text-amber-900 border border-amber-300',
+          daysDiff: 0
+        };
+      }
+      if (diffDays <= 15) {
+        return {
+          key: 'soon',
+          label: 'En ' + diffDays + (diffDays === 1 ? ' día' : ' días'),
+          badgeClass: 'bg-amber-100 text-amber-900 border border-amber-200',
+          daysDiff: diffDays
+        };
+      }
+      return {
+        key: 'ok',
+        label: 'En ' + diffDays + ' días (' + formatShortDate(nextDoseDateStr) + ')',
+        badgeClass: 'bg-pasture-100 text-pasture-800 border border-pasture-200',
+        daysDiff: diffDays
+      };
+    }
+
+    function formatShortDate(dateStr) {
+      if (!dateStr) return '—';
+      var parts = dateStr.split('-');
+      if (parts.length !== 3) return dateStr;
+      var months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+      var mIdx = Number(parts[1]) - 1;
+      return Number(parts[2]) + ' ' + (months[mIdx] || parts[1]) + ' ' + parts[0];
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(message, type) {
+      if (type === undefined) type = 'success';
+      var container = document.getElementById('toast-container');
+      if (!container) return;
+      var toast = document.createElement('div');
+      var styles = type === 'error'
+        ? 'bg-red-700 text-white border border-red-800'
+        : 'bg-pasture-800 text-white border border-pasture-900';
+      toast.className = 'pointer-events-auto px-4 py-3 rounded-2xl shadow-lg text-sm font-semibold flex items-center gap-2.5 ' + styles;
+      toast.innerHTML = '<span>' + (type === 'error' ? '⚠️' : '✅') + '</span><span>' + escapeHtml(message) + '</span>';
+      container.appendChild(toast);
+      setTimeout(function() {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(function() { toast.remove(); }, 260);
+      }, 2800);
+    }
+
+    function openModal(contentHtml) {
+      var backdrop = document.getElementById('modal-backdrop');
+      var card = document.getElementById('modal-card');
+      card.innerHTML = contentHtml;
+      backdrop.classList.remove('hidden');
+      backdrop.classList.add('flex');
+    }
+
+    function closeModal() {
+      var backdrop = document.getElementById('modal-backdrop');
+      backdrop.classList.add('hidden');
+      backdrop.classList.remove('flex');
+    }
+
+    document.getElementById('modal-backdrop').addEventListener('click', function(e) {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+
+    function compressImageFile(file, maxWidth, quality) {
+      if (maxWidth === undefined) maxWidth = 800;
+      if (quality === undefined) quality = 0.72;
+      return new Promise(function(resolve, reject) {
+        if (!file || !file.type.startsWith('image/')) {
+          reject(new Error('Selecciona una imagen válida.'));
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function(ev) {
+          var img = new Image();
+          img.onload = function() {
+            var width = img.width;
+            var height = img.height;
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            var canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            var ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = function() { reject(new Error('No se pudo procesar la foto.')); };
+          img.src = ev.target.result;
+        };
+        reader.onerror = function() { reject(new Error('Error al leer el archivo.')); };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function getBrandLogoSvg() {
+      return '<div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-pasture-600 to-pasture-800 flex items-center justify-center shadow-md border-2 border-pasture-300/40">' +
+        '<svg viewBox="0 0 64 64" class="w-10 h-10" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+          '<path d="M14 22C10 17 11 11 16 11C19 11 21 14 22 18" stroke="#e6d7c0" stroke-width="3.5" stroke-linecap="round"/>' +
+          '<path d="M50 22C54 17 53 11 48 11C45 11 43 14 42 18" stroke="#e6d7c0" stroke-width="3.5" stroke-linecap="round"/>' +
+          '<rect x="17" y="17" width="30" height="32" rx="13" fill="#fcfbf8"/>' +
+          '<circle cx="26" cy="29" r="2.8" fill="#1d3e2c"/>' +
+          '<circle cx="38" cy="29" r="2.8" fill="#1d3e2c"/>' +
+          '<path d="M21 38C21 34.6863 23.6863 32 27 32H37C40.3137 32 43 34.6863 43 38V42C43 45.866 39.866 49 36 49H28C24.134 49 21 45.866 21 42V38Z" fill="#e6d7c0"/>' +
+          '<circle cx="28.5" cy="40.5" r="2" fill="#6e4b30"/>' +
+          '<circle cx="35.5" cy="40.5" r="2" fill="#6e4b30"/>' +
+        '</svg>' +
+      '</div>';
+    }
+
+    function getAnimalAvatarHtml(animal, sizeClass) {
+      if (sizeClass === undefined) sizeClass = 'w-16 h-16';
+      if (animal && animal.photo) {
+        return '<img src="' + animal.photo + '" alt="' + escapeHtml(animal.codeName) + '" class="' + sizeClass + ' rounded-2xl object-cover border border-earth-200 shrink-0 bg-earth-100" />';
+      }
+      var emoji = animal && animal.sex === 'Macho' ? '🐂' : '🐄';
+      var bg = animal && animal.sex === 'Macho' ? 'bg-earth-100 text-earth-800' : 'bg-pasture-100 text-pasture-800';
+      return '<div class="' + sizeClass + ' rounded-2xl ' + bg + ' flex items-center justify-center text-2xl border border-earth-200/80 shrink-0 select-none">' +
+        emoji +
+      '</div>';
+    }
+
+    var AppState = {
+      screen: 'welcome',
+      isAdminAuthenticated: false,
+      editingAnimalId: null,
+      selectedAnimalId: null,
+      preselectedVaccineAnimalId: null,
+      preselectedBirthAnimalId: null,
+      searchQuery: '',
+      healthFilter: 'all',
+      draftPhoto: '',
+      draftBirthCalves: ['']
+    };
+
+    function openAdminAccessModal() {
+      if (AppState.isAdminAuthenticated) {
+        navigate('admin');
+        return;
+      }
+      openModal(
+        '<h3 class="text-lg font-extrabold text-pasture-950">🛡️ Acceso de Administrador</h3>' +
+        '<p class="text-xs text-earth-700 mt-1">Ingresa tu clave de administrador para editar la app y sincronizar los cambios en todos los dispositivos.</p>' +
+        '<form id="form-admin-login" class="mt-3 space-y-3">' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-pasture-900 mb-1" for="admin-pass-input">Clave de administrador</label>' +
+            '<input id="admin-pass-input" type="password" required placeholder="Ingresa la clave admin" class="input-field" />' +
+            '<p class="text-[11px] text-earth-600 mt-1">Clave inicial por defecto: <code class="font-bold">AdminCampo2026</code></p>' +
+          '</div>' +
+          '<div class="flex gap-2 pt-1">' +
+            '<button type="button" id="btn-cancel-admin-modal" class="flex-1 btn-touch rounded-xl bg-earth-100 text-earth-900 font-bold text-sm">Cancelar</button>' +
+            '<button type="submit" class="flex-1 btn-touch rounded-xl bg-pasture-700 text-white font-bold text-sm">Entrar al Panel</button>' +
+          '</div>' +
+        '</form>'
+      );
+      document.getElementById('btn-cancel-admin-modal').addEventListener('click', closeModal);
+      document.getElementById('form-admin-login').addEventListener('submit', function(ev) {
+        ev.preventDefault();
+        var code = document.getElementById('admin-pass-input').value;
+        if (code !== StorageService.getAdminCode()) {
+          showToast('Clave de administrador incorrecta.', 'error');
+          return;
+        }
+        AppState.isAdminAuthenticated = true;
+        closeModal();
+        showToast('Panel de administrador activado.');
+        navigate('admin');
+      });
+    }
+
+    function navigate(screen, params) {
+      if (params === undefined) params = {};
+      var currentUser = StorageService.getCurrentUser();
+      var protectedScreens = ['home', 'animals', 'animal-form', 'animal-detail', 'vaccine-form', 'birth-form', 'health', 'reports', 'settings'];
+      if (protectedScreens.indexOf(screen) !== -1 && !currentUser) {
+        AppState.screen = 'login';
+        renderApp();
+        return;
+      }
+
+      if (params.editingAnimalId !== undefined) AppState.editingAnimalId = params.editingAnimalId;
+      if (params.selectedAnimalId !== undefined) AppState.selectedAnimalId = params.selectedAnimalId;
+      if (params.preselectedVaccineAnimalId !== undefined) AppState.preselectedVaccineAnimalId = params.preselectedVaccineAnimalId;
+      if (params.preselectedBirthAnimalId !== undefined) AppState.preselectedBirthAnimalId = params.preselectedBirthAnimalId;
+      if (params.healthFilter !== undefined) AppState.healthFilter = params.healthFilter;
+
+      if (screen === 'animal-form') {
+        if (AppState.editingAnimalId && currentUser) {
+          var existingList = StorageService.getAnimals(currentUser.id);
+          var existing = null;
+          for (var i = 0; i < existingList.length; i++) {
+            if (existingList[i].id === AppState.editingAnimalId) {
+              existing = existingList[i];
+              break;
+            }
+          }
+          AppState.draftPhoto = existing ? (existing.photo || '') : '';
+        } else {
+          AppState.draftPhoto = '';
+        }
+      }
+
+      if (screen === 'birth-form') {
+        AppState.draftBirthCalves = [''];
+      }
+
+      AppState.screen = screen;
+      renderApp();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function getHeaderConfig(screen, user) {
+      var siteName = StorageService.getSiteConfig().appName;
+      var configs = {
+        home: { title: siteName, backTo: null, showUserChip: true },
+        animals: { title: 'Mi Ganado', backTo: 'home', showUserChip: false },
+        'animal-form': {
+          title: AppState.editingAnimalId ? 'Editar Animal' : 'Agregar Animal',
+          backTo: AppState.editingAnimalId ? 'animal-detail' : 'animals',
+          showUserChip: false
+        },
+        'animal-detail': { title: 'Ficha del Animal', backTo: 'animals', showUserChip: false },
+        'vaccine-form': {
+          title: 'Agregar Vacuna',
+          backTo: AppState.preselectedVaccineAnimalId ? 'animal-detail' : 'health',
+          showUserChip: false
+        },
+        'birth-form': {
+          title: 'Registrar Parto',
+          backTo: AppState.preselectedBirthAnimalId ? 'animal-detail' : 'home',
+          showUserChip: false
+        },
+        health: { title: 'Control Sanitario', backTo: 'home', showUserChip: false },
+        reports: { title: 'Reportes', backTo: 'home', showUserChip: false },
+        settings: { title: 'Configuración', backTo: 'home', showUserChip: false },
+        admin: { title: 'Panel Administrador', backTo: user ? 'settings' : 'welcome', showUserChip: false }
+      };
+      return configs[screen] || null;
+    }
+
+    function renderBottomNav(activeScreen) {
+      var navItems = [
+        { id: 'home', label: 'Inicio', icon: '🏡' },
+        { id: 'animals', label: 'Ganado', icon: '🐄' },
+        { id: 'health', label: 'Sanidad', icon: '💉' },
+        { id: 'reports', label: 'Reportes', icon: '📊' }
+      ];
+      var buttonsHtml = navItems.map(function(item) {
+        var isActive = activeScreen === item.id ||
+          (item.id === 'animals' && (activeScreen === 'animal-detail' || activeScreen === 'animal-form' || activeScreen === 'birth-form')) ||
+          (item.id === 'health' && activeScreen === 'vaccine-form');
+        var cls = isActive
+          ? 'text-pasture-700 bg-pasture-100/90 font-bold'
+          : 'text-earth-700 hover:bg-earth-100/70 font-medium';
+        return '<button type="button" data-nav="' + item.id + '" class="flex flex-col items-center justify-center py-2 px-1 rounded-2xl btn-touch transition ' + cls + '">' +
+          '<span class="text-xl leading-none mb-1">' + item.icon + '</span>' +
+          '<span class="text-[11px] leading-tight">' + item.label + '</span>' +
+        '</button>';
+      }).join('');
+
+      return '<nav aria-label="Navegación principal" class="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-earth-200 shadow-[0_-4px_16px_rgba(29,62,44,0.06)]">' +
+        '<div class="max-w-3xl mx-auto grid grid-cols-4 gap-1 px-2 py-1.5">' +
+          buttonsHtml +
+        '</div>' +
+      '</nav>';
+    }
+
+    function renderWelcomeScreen() {
+      var cfg = StorageService.getSiteConfig();
+      var cloudActive = StorageService.mode === 'firebase-sync';
+      var statusBadgeClass = cloudActive
+        ? 'bg-pasture-100 text-pasture-800 border border-pasture-300'
+        : 'bg-earth-100 text-earth-800 border border-earth-200';
+      var statusDotClass = cloudActive ? 'bg-pasture-600' : 'bg-earth-500';
+      var statusLabel = cloudActive ? 'Sincronizado en la nube' : 'Modo local';
+      var bannerHtml = cfg.announcementBanner
+        ? '<div class="mb-3 px-4 py-2.5 rounded-2xl bg-amber-100 border border-amber-300 text-amber-950 text-xs sm:text-sm font-bold text-center shadow-xs">📢 ' + escapeHtml(cfg.announcementBanner) + '</div>'
+        : '';
+
+      return '<div class="min-h-[72dvh] sm:min-h-[82dvh] flex flex-col justify-between py-4 sm:py-8 sm:px-6 max-w-2xl mx-auto w-full">' +
+        '<div class="flex items-center justify-between gap-2 mb-2">' +
+          '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ' + statusBadgeClass + '">' +
+            '<span class="w-2 h-2 rounded-full ' + statusDotClass + '"></span>' +
+            statusLabel +
+          '</span>' +
+        '</div>' +
+        bannerHtml +
+        '<div class="text-center pt-2">' +
+          '<div class="flex justify-center mb-4">' + getBrandLogoSvg() + '</div>' +
+          '<span class="inline-block px-3 py-1 rounded-full bg-earth-100 text-earth-800 text-xs font-semibold border border-earth-200 mb-2">' + escapeHtml(cfg.badgeText) + '</span>' +
+          '<h1 class="text-3xl sm:text-4xl font-extrabold text-pasture-900 tracking-tight">' + escapeHtml(cfg.appName) + '</h1>' +
+          '<p class="mt-2.5 text-earth-800 text-base sm:text-lg leading-relaxed max-w-md mx-auto">' + escapeHtml(cfg.tagline) + '</p>' +
+        '</div>' +
+        '<div class="my-6 bg-gradient-to-br from-pasture-700 to-pasture-900 text-white rounded-3xl p-5 sm:p-6 shadow-card relative overflow-hidden">' +
+          '<div class="relative z-10 space-y-2.5">' +
+            '<p class="text-xs uppercase tracking-wider text-pasture-200 font-semibold">' + escapeHtml(cfg.welcomeHighlightTitle) + '</p>' +
+            '<ul class="space-y-2 sm:grid sm:grid-cols-2 sm:gap-3 sm:space-y-0 text-sm text-pasture-50">' +
+              '<li class="flex items-center gap-2"><span>✅</span> <span>Edad calculada automáticamente</span></li>' +
+              '<li class="flex items-center gap-2"><span>💉</span> <span>Alertas de próximas vacunas</span></li>' +
+              '<li class="flex items-center gap-2"><span>🐮</span> <span>Historial de partos y crías</span></li>' +
+              '<li class="flex items-center gap-2"><span>🔒</span> <span>Datos privados por ganadero</span></li>' +
+            '</ul>' +
+          '</div>' +
+          '<div class="absolute -right-6 -bottom-6 w-28 h-28 rounded-full bg-earth-400/20"></div>' +
+        '</div>' +
+        '<div class="space-y-3 sm:grid sm:grid-cols-2 sm:gap-3 sm:space-y-0">' +
+          '<button id="btn-go-login" type="button" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-base shadow-md">Iniciar Sesión</button>' +
+          '<button id="btn-go-register" type="button" class="w-full btn-touch rounded-2xl bg-white hover:bg-earth-50 text-pasture-800 border-2 border-pasture-600 font-bold text-base">Crear Cuenta</button>' +
+          '<button id="btn-demo-quick" type="button" class="w-full sm:col-span-2 btn-touch rounded-2xl bg-earth-100 hover:bg-earth-200 text-earth-900 font-semibold text-sm border border-earth-300">⚡ Probar con finca de ejemplo (Demo)</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderRegisterScreen() {
+      var appName = StorageService.getSiteConfig().appName;
+      return '<div class="max-w-md mx-auto py-3 space-y-5">' +
+        '<div class="flex items-center gap-2">' +
+          '<button id="btn-back-welcome-reg" type="button" class="btn-touch px-3 rounded-xl bg-earth-100 hover:bg-earth-200 text-earth-900 font-bold text-sm">← Volver</button>' +
+          '<div>' +
+            '<h1 class="text-2xl font-extrabold text-pasture-900">Crear Cuenta</h1>' +
+            '<p class="text-xs text-earth-700">Registra tu finca en ' + escapeHtml(appName) + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<form id="form-register" class="bg-white rounded-3xl p-5 shadow-card border border-earth-200/80 space-y-4">' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="reg-name">Nombre completo</label>' +
+            '<input id="reg-name" type="text" required placeholder="Ej. Carlos Ramírez" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="reg-email">Correo electrónico</label>' +
+            '<input id="reg-email" type="email" required placeholder="carlos@finca.com" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="reg-phone">Número de teléfono</label>' +
+            '<input id="reg-phone" type="tel" required placeholder="Ej. +57 310 555 0199" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="reg-password">Contraseña</label>' +
+            '<input id="reg-password" type="password" required minlength="4" placeholder="Mínimo 4 caracteres" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="reg-confirm">Confirmar contraseña</label>' +
+            '<input id="reg-confirm" type="password" required minlength="4" placeholder="Repite tu contraseña" class="input-field" />' +
+          '</div>' +
+          '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-base shadow-md mt-2">Crear mi cuenta</button>' +
+        '</form>' +
+        '<p class="text-center text-sm text-earth-800">' +
+          '¿Ya tienes cuenta? ' +
+          '<button id="btn-link-login" type="button" class="font-bold text-pasture-700 underline underline-offset-2">Inicia sesión</button>' +
+        '</p>' +
+      '</div>';
+    }
+
+    function renderLoginScreen() {
+      var appName = StorageService.getSiteConfig().appName;
+      return '<div class="max-w-md mx-auto py-3 space-y-5">' +
+        '<div class="flex items-center gap-2">' +
+          '<button id="btn-back-welcome-log" type="button" class="btn-touch px-3 rounded-xl bg-earth-100 hover:bg-earth-200 text-earth-900 font-bold text-sm">← Volver</button>' +
+          '<div>' +
+            '<h1 class="text-2xl font-extrabold text-pasture-900">Iniciar Sesión</h1>' +
+            '<p class="text-xs text-earth-700">Accede a tu ganado en ' + escapeHtml(appName) + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<form id="form-login" class="bg-white rounded-3xl p-5 shadow-card border border-earth-200/80 space-y-4">' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="login-email">Correo electrónico</label>' +
+            '<input id="login-email" type="email" required placeholder="tu@correo.com" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="login-password">Contraseña</label>' +
+            '<input id="login-password" type="password" required placeholder="Tu contraseña" class="input-field" />' +
+          '</div>' +
+          '<div class="text-right">' +
+            '<button id="btn-forgot-password" type="button" class="text-xs font-bold text-earth-700 hover:text-pasture-800 underline underline-offset-2">¿Olvidaste tu contraseña?</button>' +
+          '</div>' +
+          '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-base shadow-md">Entrar</button>' +
+        '</form>' +
+        '<p class="text-center text-sm text-earth-800">' +
+          '¿Aún no tienes cuenta? ' +
+          '<button id="btn-link-register" type="button" class="font-bold text-pasture-700 underline underline-offset-2">Crear cuenta</button>' +
+        '</p>' +
+      '</div>';
+    }
+
+    function renderHomeScreen(user) {
+      var cfg = StorageService.getSiteConfig();
+      var animals = StorageService.getAnimals(user.id);
+      var vaccines = StorageService.getVaccines(user.id);
+      var births = StorageService.getBirths(user.id);
+
+      var alertsCount = 0;
+      for (var i = 0; i < vaccines.length; i++) {
+        var st = getVaccineStatus(vaccines[i].nextDoseDate);
+        if (st.key === 'overdue' || st.key === 'soon') alertsCount += 1;
+      }
+
+      var firstName = (user.name || 'Ganadero').split(' ')[0];
+      var bannerHtml = cfg.announcementBanner
+        ? '<div class="px-4 py-2.5 rounded-2xl bg-amber-100 border border-amber-300 text-amber-950 text-xs sm:text-sm font-bold">📢 ' + escapeHtml(cfg.announcementBanner) + '</div>'
+        : '';
+
+      return '<div class="space-y-5">' +
+        bannerHtml +
+        '<div class="bg-gradient-to-br from-pasture-700 via-pasture-800 to-pasture-950 text-white rounded-3xl p-5 shadow-card">' +
+          '<p class="text-xs uppercase tracking-wider text-pasture-200 font-semibold">Bienvenido a tu finca</p>' +
+          '<h1 class="text-2xl sm:text-3xl font-extrabold mt-0.5">¡Hola, ' + escapeHtml(firstName) + '! 👋</h1>' +
+          '<p class="text-sm text-pasture-100 mt-1">Controla tu hato, vacunas y partos desde el campo.</p>' +
+          '<div class="grid grid-cols-3 gap-2.5 mt-4 pt-4 border-t border-white/15 text-center">' +
+            '<div class="bg-white/10 rounded-2xl py-2 px-1">' +
+              '<div class="text-xl font-extrabold">' + animals.length + '</div>' +
+              '<div class="text-[11px] text-pasture-100">Cabezas</div>' +
+            '</div>' +
+            '<div class="bg-white/10 rounded-2xl py-2 px-1">' +
+              '<div class="text-xl font-extrabold">' + alertsCount + '</div>' +
+              '<div class="text-[11px] text-pasture-100">Alertas</div>' +
+            '</div>' +
+            '<div class="bg-white/10 rounded-2xl py-2 px-1">' +
+              '<div class="text-xl font-extrabold">' + births.length + '</div>' +
+              '<div class="text-[11px] text-pasture-100">Partos</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">' +
+          '<button type="button" data-go="animals" class="btn-touch w-full text-left bg-white hover:bg-pasture-50/70 rounded-3xl p-4 shadow-card border border-earth-200/80 flex items-center gap-4">' +
+            '<div class="w-14 h-14 rounded-2xl bg-pasture-100 text-3xl flex items-center justify-center shrink-0">🐂</div>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="text-base font-extrabold text-pasture-950">Mi Ganado</div>' +
+              '<div class="text-xs text-earth-700 mt-0.5">Ver todos los animales (' + animals.length + ')</div>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold">›</span>' +
+          '</button>' +
+          '<button type="button" id="btn-home-add-animal" class="btn-touch w-full text-left bg-white hover:bg-pasture-50/70 rounded-3xl p-4 shadow-card border border-earth-200/80 flex items-center gap-4">' +
+            '<div class="w-14 h-14 rounded-2xl bg-earth-100 text-3xl flex items-center justify-center shrink-0">➕</div>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="text-base font-extrabold text-pasture-950">Agregar Animal</div>' +
+              '<div class="text-xs text-earth-700 mt-0.5">Registrar nuevo ejemplar</div>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold">›</span>' +
+          '</button>' +
+          '<button type="button" data-go="health" class="btn-touch w-full text-left bg-white hover:bg-pasture-50/70 rounded-3xl p-4 shadow-card border border-earth-200/80 flex items-center gap-4">' +
+            '<div class="w-14 h-14 rounded-2xl bg-amber-100 text-3xl flex items-center justify-center shrink-0 relative">' +
+              '<span>💉</span>' +
+              (alertsCount > 0 ? '<span class="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">' + alertsCount + '</span>' : '') +
+            '</div>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="text-base font-extrabold text-pasture-950">Control Sanitario</div>' +
+              '<div class="text-xs text-earth-700 mt-0.5">Vacunas y próximas dosis</div>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold">›</span>' +
+          '</button>' +
+          '<button type="button" data-go="reports" class="btn-touch w-full text-left bg-white hover:bg-pasture-50/70 rounded-3xl p-4 shadow-card border border-earth-200/80 flex items-center gap-4">' +
+            '<div class="w-14 h-14 rounded-2xl bg-pasture-100 text-3xl flex items-center justify-center shrink-0">📊</div>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="text-base font-extrabold text-pasture-950">Reportes</div>' +
+              '<div class="text-xs text-earth-700 mt-0.5">Resumen de mi ganadería</div>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold">›</span>' +
+          '</button>' +
+          '<button type="button" data-go="settings" class="btn-touch w-full sm:col-span-2 text-left bg-white hover:bg-earth-50 rounded-3xl p-4 shadow-card border border-earth-200/80 flex items-center gap-4">' +
+            '<div class="w-14 h-14 rounded-2xl bg-earth-100 text-3xl flex items-center justify-center shrink-0">⚙️</div>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="text-base font-extrabold text-pasture-950">Configuración</div>' +
+              '<div class="text-xs text-earth-700 mt-0.5">Mi perfil, respaldo y cerrar sesión</div>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold">›</span>' +
+          '</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderAnimalsListScreen(user) {
+      var animals = StorageService.getAnimals(user.id);
+      var q = AppState.searchQuery.trim().toLowerCase();
+      var filtered = q
+        ? animals.filter(function(a) {
+            return (a.codeName || '').toLowerCase().indexOf(q) !== -1 ||
+              (a.breed || '').toLowerCase().indexOf(q) !== -1 ||
+              (a.sex || '').toLowerCase().indexOf(q) !== -1;
+          })
+        : animals;
+
+      var cardsHtml = '';
+      if (filtered.length === 0) {
+        cardsHtml = '<div class="bg-white rounded-3xl p-8 text-center border border-earth-200 shadow-card space-y-3">' +
+          '<div class="text-4xl">🐮</div>' +
+          '<h3 class="text-base font-bold text-pasture-900">' + (animals.length === 0 ? 'Aún no tienes animales registrados' : 'No se encontraron coincidencias') + '</h3>' +
+          '<p class="text-xs text-earth-700 max-w-xs mx-auto">' + (animals.length === 0 ? 'Toca el botón "+ Agregar nuevo" para registrar tu primer ejemplar.' : 'Intenta buscar por otro nombre, número o raza.') + '</p>' +
+        '</div>';
+      } else {
+        cardsHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' + filtered.map(function(animal) {
+          var age = calculateAgeInfo(animal.birthDate);
+          var sexBadge = animal.sex === 'Macho'
+            ? '<span class="px-2 py-0.5 rounded-lg bg-earth-100 text-earth-800 text-[11px] font-bold">♂ Macho</span>'
+            : '<span class="px-2 py-0.5 rounded-lg bg-pasture-100 text-pasture-800 text-[11px] font-bold">♀ Hembra</span>';
+          return '<button type="button" data-open-animal="' + animal.id + '" class="w-full text-left bg-white hover:bg-pasture-50/60 rounded-3xl p-3.5 shadow-card border border-earth-200/80 flex items-center gap-3.5 btn-touch">' +
+            getAnimalAvatarHtml(animal, 'w-16 h-16') +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<h3 class="text-base font-extrabold text-pasture-950 truncate">' + escapeHtml(animal.codeName) + '</h3>' +
+                sexBadge +
+              '</div>' +
+              '<p class="text-xs font-semibold text-earth-800 mt-0.5 truncate">🐄 ' + escapeHtml(animal.breed || 'Sin raza') + '</p>' +
+              '<p class="text-xs text-pasture-700 font-medium mt-1">🎂 ' + escapeHtml(age.text) + '</p>' +
+            '</div>' +
+            '<span class="text-earth-400 text-xl font-bold pr-1">›</span>' +
+          '</button>';
+        }).join('') + '</div>';
+      }
+
+      return '<div class="space-y-4 relative">' +
+        '<div class="sticky top-16 z-20 bg-cream-50/95 backdrop-blur-sm py-1">' +
+          '<div class="relative">' +
+            '<span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-earth-600 pointer-events-none">🔍</span>' +
+            '<input id="input-search-animals" type="search" value="' + escapeHtml(AppState.searchQuery) + '" placeholder="Buscar por nombre, número o raza..." class="input-field pl-10 pr-9 bg-white shadow-xs" />' +
+            (AppState.searchQuery ? '<button id="btn-clear-search" type="button" aria-label="Limpiar búsqueda" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-earth-100 text-earth-800 text-xs font-bold flex items-center justify-center">✕</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="flex items-center justify-between text-xs text-earth-700 font-semibold px-1">' +
+          '<span>Mostrando ' + filtered.length + ' de ' + animals.length + ' animales</span>' +
+        '</div>' +
+        cardsHtml +
+        '<button id="btn-fab-add-animal" type="button" class="fixed bottom-20 right-4 sm:right-8 z-30 btn-touch px-5 py-3.5 rounded-full bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-sm shadow-float flex items-center gap-2">' +
+          '<span class="text-lg leading-none">+</span>' +
+          '<span>Agregar nuevo</span>' +
+        '</button>' +
+      '</div>';
+    }
+
+    function renderAnimalFormScreen(user) {
+      var editingAnimal = null;
+      if (AppState.editingAnimalId) {
+        var list = StorageService.getAnimals(user.id);
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id === AppState.editingAnimalId) {
+            editingAnimal = list[i];
+            break;
+          }
+        }
+      }
+      var breeds = StorageService.getSiteConfig().breeds;
+      var todayStr = new Date().toISOString().slice(0, 10);
+      var currentSex = editingAnimal ? editingAnimal.sex : 'Hembra';
+
+      var previewHtml = AppState.draftPhoto
+        ? '<img src="' + AppState.draftPhoto + '" alt="Vista previa" class="w-24 h-24 rounded-2xl object-cover border-2 border-pasture-500" />'
+        : '<div class="w-24 h-24 rounded-2xl bg-earth-100 border-2 border-dashed border-earth-300 flex flex-col items-center justify-center text-earth-700">' +
+            '<span class="text-2xl">📸</span>' +
+            '<span class="text-[10px] font-semibold mt-1">Sin foto</span>' +
+          '</div>';
+
+      var breedOptionsHtml = breeds.map(function(b) {
+        var sel = editingAnimal && editingAnimal.breed === b ? ' selected' : '';
+        return '<option value="' + escapeHtml(b) + '"' + sel + '>' + escapeHtml(b) + '</option>';
+      }).join('');
+
+      var femaleActive = currentSex === 'Hembra'
+        ? 'border-pasture-600 bg-pasture-50 text-pasture-900'
+        : 'border-earth-200 bg-white text-earth-700';
+      var maleActive = currentSex === 'Macho'
+        ? 'border-earth-600 bg-earth-100 text-earth-950'
+        : 'border-earth-200 bg-white text-earth-700';
+
+      return '<form id="form-animal" class="bg-white rounded-3xl p-5 shadow-card border border-earth-200/80 space-y-4 max-w-xl mx-auto">' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-2">📸 Foto del animal</label>' +
+          '<div class="flex items-center gap-4">' +
+            previewHtml +
+            '<div class="flex-1 space-y-2">' +
+              '<label class="btn-touch w-full rounded-xl bg-pasture-50 hover:bg-pasture-100 text-pasture-800 border border-pasture-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer px-3">' +
+                '<span>Subir o tomar foto</span>' +
+                '<input id="input-animal-photo" type="file" accept="image/*" class="hidden" />' +
+              '</label>' +
+              (AppState.draftPhoto ? '<button id="btn-remove-photo" type="button" class="w-full py-2 rounded-xl bg-red-50 text-red-700 font-semibold text-xs border border-red-200">Quitar foto</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="animal-code">🏷️ Nombre / Identificación</label>' +
+          '<input id="animal-code" type="text" required value="' + escapeHtml(editingAnimal ? editingAnimal.codeName : '') + '" placeholder="Ej. Mariposa · #045" class="input-field" />' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="animal-breed">🐄 Raza</label>' +
+          '<input id="animal-breed" type="text" list="breed-suggestions" required value="' + escapeHtml(editingAnimal ? editingAnimal.breed : '') + '" placeholder="Ej. Brahman, Girolando, Holstein..." class="input-field" />' +
+          '<datalist id="breed-suggestions">' + breedOptionsHtml + '</datalist>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="animal-birth">📅 Fecha de nacimiento</label>' +
+          '<input id="animal-birth" type="date" max="' + todayStr + '" required value="' + escapeHtml(editingAnimal ? editingAnimal.birthDate : '') + '" class="input-field" />' +
+        '</div>' +
+        '<div>' +
+          '<span class="block text-sm font-bold text-pasture-900 mb-1.5">⚥ Sexo</span>' +
+          '<div class="grid grid-cols-2 gap-3">' +
+            '<label class="btn-touch rounded-2xl border-2 p-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-sm ' + femaleActive + '">' +
+              '<input type="radio" name="animal-sex" value="Hembra" class="sr-only"' + (currentSex === 'Hembra' ? ' checked' : '') + ' />' +
+              '<span>♀ Hembra</span>' +
+            '</label>' +
+            '<label class="btn-touch rounded-2xl border-2 p-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-sm ' + maleActive + '">' +
+              '<input type="radio" name="animal-sex" value="Macho" class="sr-only"' + (currentSex === 'Macho' ? ' checked' : '') + ' />' +
+              '<span>♂ Macho</span>' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="animal-notes">📝 Observaciones generales</label>' +
+          '<textarea id="animal-notes" rows="3" placeholder="Potrero, temperamento, características, marcas..." class="input-field">' + escapeHtml(editingAnimal ? editingAnimal.notes : '') + '</textarea>' +
+        '</div>' +
+        '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-base shadow-md">Guardar Animal</button>' +
+      '</form>';
+    }
+
+    function renderAnimalDetailScreen(user) {
+      var list = StorageService.getAnimals(user.id);
+      var animal = null;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === AppState.selectedAnimalId) {
+          animal = list[i];
+          break;
+        }
+      }
+      if (!animal) {
+        return '<div class="bg-white rounded-3xl p-6 text-center border border-earth-200 shadow-card space-y-3">' +
+          '<p class="font-bold text-pasture-900">Este animal ya no está disponible.</p>' +
+          '<button type="button" data-go="animals" class="btn-touch px-5 rounded-xl bg-pasture-600 text-white font-bold text-sm">Volver a Mi Ganado</button>' +
+        '</div>';
+      }
+
+      var age = calculateAgeInfo(animal.birthDate);
+      var vaccines = StorageService.getVaccines(user.id, animal.id);
+      var births = StorageService.getBirths(user.id, animal.id);
+      var isFemale = animal.sex === 'Hembra';
+
+      var heroPhotoHtml = animal.photo
+        ? '<img src="' + animal.photo + '" alt="' + escapeHtml(animal.codeName) + '" class="w-full h-60 sm:h-72 object-cover" />'
+        : '<div class="w-full h-52 bg-gradient-to-br from-pasture-100 to-earth-100 flex flex-col items-center justify-center">' +
+            '<span class="text-6xl">' + (isFemale ? '🐄' : '🐂') + '</span>' +
+            '<span class="text-xs font-semibold text-earth-700 mt-2">Sin fotografía registrada</span>' +
+          '</div>';
+
+      var vaccinesHtml = vaccines.length === 0
+        ? '<p class="text-xs text-earth-700 bg-earth-50 rounded-2xl p-3.5 border border-earth-200/70">No hay vacunas registradas para este animal todavía.</p>'
+        : '<div class="space-y-2.5">' + vaccines.map(function(v) {
+            var st = getVaccineStatus(v.nextDoseDate);
+            return '<div class="p-3.5 rounded-2xl bg-cream-50 border border-earth-200/90 space-y-1.5">' +
+              '<div class="flex items-start justify-between gap-2">' +
+                '<h4 class="font-extrabold text-sm text-pasture-950">' + escapeHtml(v.vaccineName) + '</h4>' +
+                '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ' + st.badgeClass + '">' + escapeHtml(st.label) + '</span>' +
+              '</div>' +
+              '<div class="text-xs text-earth-800 flex flex-wrap gap-x-3 gap-y-1">' +
+                '<span>📅 Aplicada: <strong>' + formatShortDate(v.appliedDate) + '</strong></span>' +
+                (v.dose ? '<span>💧 Dosis: <strong>' + escapeHtml(v.dose) + '</strong></span>' : '') +
+                (v.appliedBy ? '<span>👤 Aplicó: <strong>' + escapeHtml(v.appliedBy) + '</strong></span>' : '') +
+              '</div>' +
+              (v.notes ? '<p class="text-xs text-earth-700 italic">' + escapeHtml(v.notes) + '</p>' : '') +
+            '</div>';
+          }).join('') + '</div>';
+
+      var birthsHtml = '';
+      if (isFemale) {
+        var birthsListContent = births.length === 0
+          ? '<p class="text-xs text-earth-700 bg-earth-50 rounded-2xl p-3.5 border border-earth-200/70">Aún no se han registrado partos para esta hembra.</p>'
+          : '<div class="space-y-2.5">' + births.map(function(b) {
+              var calvesText = Array.isArray(b.calvesNames) && b.calvesNames.filter(Boolean).length > 0
+                ? b.calvesNames.filter(Boolean).join(', ')
+                : (b.calvesCount + (Number(b.calvesCount) === 1 ? ' cría' : ' crías'));
+              return '<div class="p-3.5 rounded-2xl bg-cream-50 border border-earth-200/90 space-y-1.5">' +
+                '<div class="flex items-center justify-between gap-2">' +
+                  '<span class="text-xs font-extrabold text-pasture-900">📅 ' + formatShortDate(b.birthDate) + '</span>' +
+                  '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + (b.status === 'Con asistencia' ? 'bg-amber-100 text-amber-900' : 'bg-pasture-100 text-pasture-800') + '">' + escapeHtml(b.status || 'Normal') + '</span>' +
+                '</div>' +
+                '<p class="text-xs text-earth-900 font-semibold">🐮 Cría(s): ' + escapeHtml(calvesText) + '</p>' +
+                (b.notes ? '<p class="text-xs text-earth-700">' + escapeHtml(b.notes) + '</p>' : '') +
+              '</div>';
+            }).join('') + '</div>';
+
+        birthsHtml = '<section class="bg-white rounded-3xl p-4 shadow-card border border-earth-200/80 space-y-3">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<h3 class="text-base font-extrabold text-pasture-950">🐮 Partos (' + births.length + ')</h3>' +
+            '<button id="btn-detail-add-birth" type="button" class="btn-touch px-3.5 py-2 rounded-xl bg-earth-100 hover:bg-earth-200 text-earth-950 font-bold text-xs border border-earth-300">+ Registrar parto</button>' +
+          '</div>' +
+          birthsListContent +
+        '</section>';
+      }
+
+      return '<div class="space-y-4 max-w-2xl mx-auto">' +
+        '<div class="bg-white rounded-3xl overflow-hidden shadow-card border border-earth-200/80">' +
+          heroPhotoHtml +
+          '<div class="p-4 sm:p-5 space-y-3">' +
+            '<div class="flex items-start justify-between gap-2">' +
+              '<div>' +
+                '<h1 class="text-2xl font-extrabold text-pasture-950">' + escapeHtml(animal.codeName) + '</h1>' +
+                '<p class="text-sm font-semibold text-earth-800">Raza: ' + escapeHtml(animal.breed || 'No especificada') + '</p>' +
+              '</div>' +
+              '<span class="px-3 py-1 rounded-full text-xs font-extrabold ' + (isFemale ? 'bg-pasture-100 text-pasture-800' : 'bg-earth-100 text-earth-900') + '">' + (isFemale ? '♀ Hembra' : '♂ Macho') + '</span>' +
+            '</div>' +
+            '<div class="grid grid-cols-2 gap-2.5 pt-1">' +
+              '<div class="bg-cream-100 rounded-2xl p-3 border border-earth-200/70">' +
+                '<div class="text-[11px] font-semibold text-earth-700">📅 Nacimiento</div>' +
+                '<div class="text-sm font-bold text-pasture-950 mt-0.5">' + formatShortDate(animal.birthDate) + '</div>' +
+              '</div>' +
+              '<div class="bg-cream-100 rounded-2xl p-3 border border-earth-200/70">' +
+                '<div class="text-[11px] font-semibold text-earth-700">⏳ Edad actual</div>' +
+                '<div class="text-sm font-bold text-pasture-700 mt-0.5">' + escapeHtml(age.text) + '</div>' +
+              '</div>' +
+            '</div>' +
+            (animal.notes ? '<div class="bg-earth-50/90 rounded-2xl p-3 text-xs text-earth-800 border border-earth-200/60"><span class="font-bold text-pasture-900">📝 Observaciones:</span> ' + escapeHtml(animal.notes) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+        '<section class="bg-white rounded-3xl p-4 shadow-card border border-earth-200/80 space-y-3">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<h3 class="text-base font-extrabold text-pasture-950">💉 Historial de Vacunas (' + vaccines.length + ')</h3>' +
+            '<button id="btn-detail-add-vaccine" type="button" class="btn-touch px-3.5 py-2 rounded-xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-xs">+ Agregar vacuna</button>' +
+          '</div>' +
+          vaccinesHtml +
+        '</section>' +
+        birthsHtml +
+        '<div class="grid grid-cols-2 gap-3 pt-1">' +
+          '<button id="btn-edit-animal" type="button" class="btn-touch rounded-2xl bg-white hover:bg-earth-50 text-pasture-900 border-2 border-pasture-600 font-bold text-sm">✏️ Editar datos</button>' +
+          '<button id="btn-delete-animal" type="button" class="btn-touch rounded-2xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-sm">🗑️ Eliminar animal</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderVaccineFormScreen(user) {
+      var animals = StorageService.getAnimals(user.id);
+      var vaccinesCatalog = StorageService.getSiteConfig().vaccines;
+      var selectedAnimalId = AppState.preselectedVaccineAnimalId || (animals[0] ? animals[0].id : '');
+      var todayStr = new Date().toISOString().slice(0, 10);
+
+      if (animals.length === 0) {
+        return '<div class="bg-white rounded-3xl p-6 text-center border border-earth-200 shadow-card space-y-3">' +
+          '<p class="font-bold text-pasture-900">Primero registra al menos un animal para aplicarle vacunas.</p>' +
+          '<button id="btn-empty-vac-add-animal" type="button" class="btn-touch px-5 rounded-xl bg-pasture-600 text-white font-bold text-sm">+ Agregar animal</button>' +
+        '</div>';
+      }
+
+      var animalOptions = animals.map(function(a) {
+        return '<option value="' + a.id + '"' + (a.id === selectedAnimalId ? ' selected' : '') + '>' + escapeHtml(a.codeName) + ' (' + escapeHtml(a.breed || '') + ')</option>';
+      }).join('');
+
+      var vaccineOptions = vaccinesCatalog.map(function(v) {
+        return '<option value="' + escapeHtml(v) + '"></option>';
+      }).join('');
+
+      return '<form id="form-vaccine" class="bg-white rounded-3xl p-5 shadow-card border border-earth-200/80 space-y-4 max-w-xl mx-auto">' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-animal">🐄 Seleccionar animal</label>' +
+          '<select id="vac-animal" required class="input-field">' + animalOptions + '</select>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-name">💉 Nombre de la vacuna</label>' +
+          '<input id="vac-name" type="text" list="vaccine-suggestions" required placeholder="Ej. Fiebre Aftosa" class="input-field" />' +
+          '<datalist id="vaccine-suggestions">' + vaccineOptions + '</datalist>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-date">📅 Fecha de aplicación</label>' +
+            '<input id="vac-date" type="date" max="' + todayStr + '" value="' + todayStr + '" required class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-next">⏰ Próxima dosis sugerida</label>' +
+            '<input id="vac-next" type="date" class="input-field" />' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-dose">💧 Dosis</label>' +
+            '<input id="vac-dose" type="text" placeholder="Ej. 2 ml subcutánea" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-by">👤 Aplicó</label>' +
+            '<input id="vac-by" type="text" value="' + escapeHtml(user.name) + '" placeholder="Nombre o veterinario" class="input-field" />' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="vac-notes">📝 Observaciones</label>' +
+          '<textarea id="vac-notes" rows="2" placeholder="Lote, reacción, notas..." class="input-field"></textarea>' +
+        '</div>' +
+        '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-base shadow-md">Guardar</button>' +
+      '</form>';
+    }
+
+    function renderBirthFormScreen(user) {
+      var females = StorageService.getAnimals(user.id).filter(function(a) { return a.sex === 'Hembra'; });
+      var selectedMotherId = AppState.preselectedBirthAnimalId || (females[0] ? females[0].id : '');
+      var todayStr = new Date().toISOString().slice(0, 10);
+
+      if (females.length === 0) {
+        return '<div class="bg-white rounded-3xl p-6 text-center border border-earth-200 shadow-card space-y-3">' +
+          '<p class="font-bold text-pasture-900">Necesitas tener al menos una hembra registrada para anotar un parto.</p>' +
+          '<button id="btn-empty-birth-add-animal" type="button" class="btn-touch px-5 rounded-xl bg-pasture-600 text-white font-bold text-sm">+ Registrar hembra</button>' +
+        '</div>';
+      }
+
+      var count = Math.max(1, AppState.draftBirthCalves.length);
+      var calvesInputs = '';
+      for (var i = 0; i < count; i++) {
+        var val = AppState.draftBirthCalves[i] || '';
+        calvesInputs += '<input type="text" data-calf-index="' + i + '" value="' + escapeHtml(val) + '" placeholder="Identificación o nombre cría #' + (i + 1) + '" class="input-field" />';
+      }
+
+      var femaleOptions = females.map(function(f) {
+        return '<option value="' + f.id + '"' + (f.id === selectedMotherId ? ' selected' : '') + '>' + escapeHtml(f.codeName) + ' (' + escapeHtml(f.breed || '') + ')</option>';
+      }).join('');
+
+      return '<form id="form-birth" class="bg-white rounded-3xl p-5 shadow-card border border-earth-200/80 space-y-4 max-w-xl mx-auto">' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="birth-mother">🐄 Seleccionar vaca</label>' +
+          '<select id="birth-mother" required class="input-field">' + femaleOptions + '</select>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="birth-date">📅 Fecha del parto</label>' +
+            '<input id="birth-date" type="date" max="' + todayStr + '" value="' + todayStr + '" required class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-sm font-bold text-pasture-900 mb-1" for="birth-count">🐮 Cantidad de crías</label>' +
+            '<select id="birth-count" class="input-field">' +
+              '<option value="1"' + (count === 1 ? ' selected' : '') + '>1 cría</option>' +
+              '<option value="2"' + (count === 2 ? ' selected' : '') + '>2 crías (mellizos)</option>' +
+              '<option value="3"' + (count === 3 ? ' selected' : '') + '>3 crías</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div class="space-y-2">' +
+          '<label class="block text-sm font-bold text-pasture-900">🏷️ Nombre / identificación de cada cría</label>' +
+          '<div id="calves-fields-container" class="space-y-2">' + calvesInputs + '</div>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="birth-status">🩺 Estado del parto</label>' +
+          '<select id="birth-status" class="input-field">' +
+            '<option value="Normal">Normal</option>' +
+            '<option value="Con asistencia">Con asistencia</option>' +
+          '</select>' +
+        '</div>' +
+        '<div>' +
+          '<label class="block text-sm font-bold text-pasture-900 mb-1" for="birth-notes">📝 Observaciones</label>' +
+          '<textarea id="birth-notes" rows="2" placeholder="Peso estimado, vigor de la cría, potrero..." class="input-field"></textarea>' +
+        '</div>' +
+        '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-base shadow-md">Guardar</button>' +
+      '</form>';
+    }
+
+    function renderHealthScreen(user) {
+      var animals = StorageService.getAnimals(user.id);
+      var animalMap = {};
+      for (var i = 0; i < animals.length; i++) {
+        animalMap[animals[i].id] = animals[i];
+      }
+
+      var vaccines = StorageService.getVaccines(user.id).map(function(v) {
+        return Object.assign({}, v, { status: getVaccineStatus(v.nextDoseDate) });
+      });
+
+      var overdueCount = vaccines.filter(function(v) { return v.status.key === 'overdue'; }).length;
+      var soonCount = vaccines.filter(function(v) { return v.status.key === 'soon'; }).length;
+
+      var filtered = AppState.healthFilter === 'all'
+        ? vaccines
+        : vaccines.filter(function(v) { return v.status.key === AppState.healthFilter; });
+
+      var filterTabs = [
+        { id: 'all', label: 'Todas (' + vaccines.length + ')' },
+        { id: 'overdue', label: 'Vencidas (' + overdueCount + ')' },
+        { id: 'soon', label: 'Próximas (' + soonCount + ')' }
+      ];
+
+      var tabsHtml = filterTabs.map(function(t) {
+        var active = AppState.healthFilter === t.id
+          ? 'bg-pasture-700 text-white'
+          : 'bg-white text-earth-800 border border-earth-200';
+        return '<button type="button" data-health-filter="' + t.id + '" class="btn-touch px-3.5 py-2 rounded-xl text-xs font-bold ' + active + '">' + t.label + '</button>';
+      }).join('');
+
+      var listHtml = '';
+      if (filtered.length === 0) {
+        listHtml = '<div class="bg-white rounded-3xl p-7 text-center border border-earth-200 shadow-card space-y-2">' +
+          '<div class="text-3xl">💉</div>' +
+          '<p class="text-sm font-bold text-pasture-900">No hay registros en este filtro</p>' +
+          '<p class="text-xs text-earth-700">Registra vacunas para llevar control de las próximas dosis.</p>' +
+        '</div>';
+      } else {
+        listHtml = '<div class="space-y-2.5">' + filtered.map(function(v) {
+          var animal = animalMap[v.animalId];
+          var animalName = animal ? animal.codeName : 'Animal eliminado';
+          return '<div class="bg-white rounded-3xl p-4 shadow-card border border-earth-200/80 space-y-2">' +
+            '<div class="flex items-start justify-between gap-2">' +
+              '<div>' +
+                '<button type="button" data-open-animal="' + v.animalId + '" class="text-xs font-extrabold text-pasture-700 underline underline-offset-2">🐄 ' + escapeHtml(animalName) + '</button>' +
+                '<h3 class="text-base font-extrabold text-pasture-950">' + escapeHtml(v.vaccineName) + '</h3>' +
+              '</div>' +
+              '<span class="text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ' + v.status.badgeClass + '">' + escapeHtml(v.status.label) + '</span>' +
+            '</div>' +
+            '<div class="text-xs text-earth-800 flex flex-wrap gap-x-4 gap-y-1">' +
+              '<span>Aplicada: <strong>' + formatShortDate(v.appliedDate) + '</strong></span>' +
+              (v.nextDoseDate ? '<span>Próxima: <strong>' + formatShortDate(v.nextDoseDate) + '</strong></span>' : '') +
+              (v.appliedBy ? '<span>Aplicó: <strong>' + escapeHtml(v.appliedBy) + '</strong></span>' : '') +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+      }
+
+      return '<div class="space-y-4">' +
+        '<div class="grid grid-cols-2 gap-3">' +
+          '<div class="bg-red-50 border border-red-200 rounded-2xl p-3.5">' +
+            '<div class="text-2xl font-extrabold text-red-700">' + overdueCount + '</div>' +
+            '<div class="text-xs font-bold text-red-800">Dosis vencidas</div>' +
+          '</div>' +
+          '<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5">' +
+            '<div class="text-2xl font-extrabold text-amber-800">' + soonCount + '</div>' +
+            '<div class="text-xs font-bold text-amber-900">Próximos 15 días</div>' +
+          '</div>' +
+        '</div>' +
+        '<button id="btn-health-add-vaccine" type="button" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-sm shadow-md">+ Registrar nueva vacuna</button>' +
+        '<div class="flex flex-wrap gap-2">' + tabsHtml + '</div>' +
+        listHtml +
+      '</div>';
+    }
+
+    function renderReportsScreen(user) {
+      var animals = StorageService.getAnimals(user.id);
+      var vaccines = StorageService.getVaccines(user.id);
+      var births = StorageService.getBirths(user.id);
+
+      var females = animals.filter(function(a) { return a.sex === 'Hembra'; }).length;
+      var males = animals.filter(function(a) { return a.sex === 'Macho'; }).length;
+
+      var totalCalves = 0;
+      for (var i = 0; i < births.length; i++) {
+        totalCalves += Number(births[i].calvesCount) || 1;
+      }
+
+      var breedCounts = {};
+      for (var j = 0; j < animals.length; j++) {
+        var b = (animals[j].breed || 'Sin raza').trim();
+        breedCounts[b] = (breedCounts[b] || 0) + 1;
+      }
+      var breedEntries = Object.keys(breedCounts).map(function(k) { return [k, breedCounts[k]]; });
+      breedEntries.sort(function(a, b) { return b[1] - a[1]; });
+
+      var breedBreakdownHtml = breedEntries.length === 0
+        ? '<p class="text-xs text-earth-700">Sin datos de razas todavía.</p>'
+        : '<div class="space-y-2.5">' + breedEntries.map(function(entry) {
+            var breedName = entry[0];
+            var count = entry[1];
+            var pct = animals.length ? Math.round((count / animals.length) * 100) : 0;
+            return '<div>' +
+              '<div class="flex justify-between text-xs font-bold text-pasture-950 mb-1">' +
+                '<span>' + escapeHtml(breedName) + '</span>' +
+                '<span>' + count + ' (' + pct + '%)</span>' +
+              '</div>' +
+              '<div class="w-full h-2.5 rounded-full bg-earth-100 overflow-hidden">' +
+                '<div class="h-full rounded-full bg-pasture-600" style="width: ' + pct + '%"></div>' +
+              '</div>' +
+            '</div>';
+          }).join('') + '</div>';
+
+      return '<div class="space-y-4">' +
+        '<div class="grid grid-cols-2 gap-3">' +
+          '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card">' +
+            '<div class="text-xs font-bold text-earth-700">🐄 Total ganado</div>' +
+            '<div class="text-3xl font-extrabold text-pasture-900 mt-1">' + animals.length + '</div>' +
+            '<div class="text-xs text-earth-700 mt-1">♀ ' + females + ' hembras · ♂ ' + males + ' machos</div>' +
+          '</div>' +
+          '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card">' +
+            '<div class="text-xs font-bold text-earth-700">🐮 Crías reportadas</div>' +
+            '<div class="text-3xl font-extrabold text-pasture-900 mt-1">' + totalCalves + '</div>' +
+            '<div class="text-xs text-earth-700 mt-1">En ' + births.length + ' ' + (births.length === 1 ? 'parto' : 'partos') + '</div>' +
+          '</div>' +
+          '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card col-span-2">' +
+            '<div class="text-xs font-bold text-earth-700">💉 Vacunas aplicadas registradas</div>' +
+            '<div class="text-2xl font-extrabold text-pasture-800 mt-0.5">' + vaccines.length + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-3">' +
+          '<h3 class="text-base font-extrabold text-pasture-950">📋 Distribución por raza</h3>' +
+          breedBreakdownHtml +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderSettingsScreen(user) {
+      var isCloud = StorageService.mode === 'firebase-sync';
+      var cloudBadgeClass = isCloud ? 'bg-pasture-200 text-pasture-900' : 'bg-earth-200 text-earth-900';
+      var cloudBadgeText = isCloud ? 'Nube activa' : 'Solo local';
+
+      return '<div class="space-y-4 pb-8">' +
+        '<form id="form-profile" class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-3">' +
+          '<h2 class="text-lg font-extrabold text-pasture-950">👤 Mi Perfil</h2>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="prof-name">Nombre completo</label>' +
+            '<input id="prof-name" type="text" required value="' + escapeHtml(user.name) + '" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="prof-phone">Teléfono</label>' +
+            '<input id="prof-phone" type="tel" required value="' + escapeHtml(user.phone) + '" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="prof-email">Correo</label>' +
+            '<input id="prof-email" type="email" required value="' + escapeHtml(user.email) + '" class="input-field" />' +
+          '</div>' +
+          '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-sm">Guardar cambios de perfil</button>' +
+        '</form>' +
+        '<div class="bg-gradient-to-br from-earth-100 to-pasture-50 rounded-3xl p-4 border border-earth-300 shadow-card space-y-2">' +
+          '<div class="flex items-center justify-between">' +
+            '<h3 class="text-base font-extrabold text-pasture-950">🛡️ Panel de Administrador</h3>' +
+            '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + cloudBadgeClass + '">' + cloudBadgeText + '</span>' +
+          '</div>' +
+          '<p class="text-xs text-earth-800">Modifica textos de la página, razas, vacunas, usuarios y sincroniza cambios en todos los dispositivos.</p>' +
+          '<button id="btn-open-admin-settings" type="button" class="w-full btn-touch rounded-xl bg-pasture-700 hover:bg-pasture-800 text-white font-bold text-sm">Abrir Panel de Administrador</button>' +
+        '</div>' +
+        '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-2.5">' +
+          '<h3 class="text-base font-extrabold text-pasture-950">💾 Respaldo Local</h3>' +
+          '<button id="btn-export-json" type="button" class="w-full btn-touch rounded-xl bg-pasture-100 hover:bg-pasture-200 text-earth-900 font-bold text-xs border border-earth-300">Exportar respaldo JSON</button>' +
+        '</div>' +
+        '<button id="btn-logout" type="button" class="w-full btn-touch rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-base shadow-md">Cerrar sesión</button>' +
+      '</div>';
+    }
+
+    function renderAdminPanelScreen() {
+      if (!AppState.isAdminAuthenticated) {
+        return '<div class="bg-white rounded-3xl p-6 text-center border border-earth-200 shadow-card space-y-3">' +
+          '<div class="text-3xl">🔒</div>' +
+          '<h2 class="text-lg font-extrabold text-pasture-950">Acceso restringido</h2>' +
+          '<p class="text-xs text-earth-700">Inicia sesión como administrador para modificar la aplicación.</p>' +
+          '<button id="btn-reauth-admin" type="button" class="btn-touch px-5 rounded-2xl bg-pasture-700 text-white font-bold text-sm">Ingresar clave de admin</button>' +
+        '</div>';
+      }
+
+      var cfg = StorageService.getSiteConfig();
+      var fbMeta = StorageService.getFirebaseMeta();
+      var users = StorageService.getUsers();
+      var allAnimals = StorageService._read(STORAGE_KEYS.ANIMALS, []);
+      var isCloud = StorageService.mode === 'firebase-sync';
+      var syncStatusLabel = isCloud
+        ? 'Conectado en tiempo real (todos los dispositivos)'
+        : 'Local (conecta nube abajo para todos los dispositivos)';
+      var liveBadgeClass = isCloud ? 'bg-pasture-100 text-pasture-800' : 'bg-amber-100 text-amber-900';
+      var liveBadgeText = isCloud ? 'En vivo' : 'Sin enlazar';
+
+      var usersListHtml = users.length === 0
+        ? '<p class="text-xs text-earth-700">No hay usuarios registrados aún.</p>'
+        : '<div class="space-y-2">' + users.map(function(u) {
+            var uAnimals = allAnimals.filter(function(a) { return a.ownerId === u.id; }).length;
+            return '<div class="p-3 rounded-2xl bg-earth-50 border border-earth-200 flex items-center justify-between gap-2">' +
+              '<div class="min-w-0">' +
+                '<p class="text-sm font-extrabold text-pasture-950 truncate">' + escapeHtml(u.name) + '</p>' +
+                '<p class="text-xs text-earth-700 truncate">' + escapeHtml(u.email) + ' · ' + uAnimals + ' animales</p>' +
+              '</div>' +
+              '<button type="button" data-admin-del-user="' + u.id + '" class="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs border border-red-200 shrink-0 btn-touch">Eliminar</button>' +
+            '</div>';
+          }).join('') + '</div>';
+
+      return '<div class="space-y-4 pb-10">' +
+        '<div class="bg-gradient-to-br from-pasture-800 to-pasture-950 text-white rounded-3xl p-4 shadow-card flex items-center justify-between gap-2">' +
+          '<div>' +
+            '<p class="text-[11px] uppercase tracking-wider text-pasture-200 font-bold">Control Global</p>' +
+            '<h2 class="text-lg font-extrabold">Panel de Administrador</h2>' +
+            '<p class="text-xs text-pasture-100 mt-0.5">Estado: <strong>' + syncStatusLabel + '</strong></p>' +
+          '</div>' +
+          '<button id="btn-lock-admin" type="button" class="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold shrink-0 btn-touch">Bloquear</button>' +
+        '</div>' +
+        '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-3">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<h3 class="text-base font-extrabold text-pasture-950">🌐 Sincronización Multi-Dispositivo</h3>' +
+            '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + liveBadgeClass + '">' + liveBadgeText + '</span>' +
+          '</div>' +
+          '<p class="text-xs text-earth-700 leading-relaxed">Ingresa las credenciales de tu proyecto Firebase para que, al guardar aquí, cualquier celular o PC abra y vea los cambios al instante.</p>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' +
+            '<div>' +
+              '<label class="block text-xs font-bold text-earth-800 mb-1" for="admin-fb-apikey">API Key</label>' +
+              '<input id="admin-fb-apikey" type="text" value="' + escapeHtml(fbMeta.apiKey || '') + '" placeholder="AIzaSy..." class="input-field" />' +
+            '</div>' +
+            '<div>' +
+              '<label class="block text-xs font-bold text-earth-800 mb-1" for="admin-fb-projectid">Project ID</label>' +
+              '<input id="admin-fb-projectid" type="text" value="' + escapeHtml(fbMeta.projectId || '') + '" placeholder="mi-ganaderia-123" class="input-field" />' +
+            '</div>' +
+            '<div class="sm:col-span-2">' +
+              '<label class="block text-xs font-bold text-earth-800 mb-1" for="admin-fb-appid">App ID (opcional)</label>' +
+              '<input id="admin-fb-appid" type="text" value="' + escapeHtml(fbMeta.appId || '') + '" placeholder="1:123456:web:abcdef" class="input-field" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">' +
+            '<button id="btn-admin-connect-cloud" type="button" class="btn-touch rounded-xl bg-pasture-600 hover:bg-pasture-700 text-white font-bold text-xs">Conectar y activar tiempo real</button>' +
+            '<button id="btn-admin-push-all" type="button" class="btn-touch rounded-xl bg-earth-600 hover:bg-earth-700 text-white font-bold text-xs">Subir y sincronizar todo ahora</button>' +
+          '</div>' +
+        '</div>' +
+        '<form id="form-admin-site-config" class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-3">' +
+          '<h3 class="text-base font-extrabold text-pasture-950">✏️ Modificar Contenido de la Página</h3>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-app-name">Nombre de la aplicación</label>' +
+            '<input id="adm-app-name" type="text" required value="' + escapeHtml(cfg.appName) + '" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-badge">Etiqueta superior de bienvenida</label>' +
+            '<input id="adm-badge" type="text" value="' + escapeHtml(cfg.badgeText) + '" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-tagline">Descripción / eslogan principal</label>' +
+            '<input id="adm-tagline" type="text" required value="' + escapeHtml(cfg.tagline) + '" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-banner">Aviso global para todos los usuarios (opcional)</label>' +
+            '<input id="adm-banner" type="text" value="' + escapeHtml(cfg.announcementBanner || '') + '" placeholder="Ej. Campaña de vacunación contra aftosa esta semana" class="input-field" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-breeds">Razas sugeridas (separadas por coma)</label>' +
+            '<textarea id="adm-breeds" rows="2" class="input-field">' + escapeHtml((cfg.breeds || []).join(', ')) + '</textarea>' +
+          '</div>' +
+          '<div>' +
+            '<label class="block text-xs font-bold text-earth-800 mb-1" for="adm-vaccines">Vacunas sugeridas (separadas por coma)</label>' +
+            '<textarea id="adm-vaccines" rows="2" class="input-field">' + escapeHtml((cfg.vaccines || []).join(', ')) + '</textarea>' +
+          '</div>' +
+          '<button type="submit" class="w-full btn-touch rounded-2xl bg-pasture-600 hover:bg-pasture-700 text-white font-extrabold text-sm shadow-md">Guardar cambios y aplicar en todos los dispositivos</button>' +
+        '</form>' +
+        '<div class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-3">' +
+          '<div class="flex items-center justify-between">' +
+            '<h3 class="text-base font-extrabold text-pasture-950">👥 Usuarios Registrados (' + users.length + ')</h3>' +
+            '<span class="text-xs font-bold text-earth-700">Total ganado: ' + allAnimals.length + '</span>' +
+          '</div>' +
+          usersListHtml +
+        '</div>' +
+        '<form id="form-admin-pass" class="bg-white rounded-3xl p-4 border border-earth-200 shadow-card space-y-2.5">' +
+          '<h3 class="text-sm font-extrabold text-pasture-950">🔑 Cambiar Clave de Administrador</h3>' +
+          '<input id="adm-new-code" type="password" required minlength="4" placeholder="Nueva clave de administrador" class="input-field" />' +
+          '<button type="submit" class="w-full btn-touch rounded-xl bg-earth-100 hover:bg-earth-200 text-earth-900 font-bold text-xs border border-earth-300">Actualizar clave de admin</button>' +
+        '</form>' +
+      '</div>';
+    }
+
+    function renderApp() {
+      var app = document.getElementById('app');
+      var currentUser = StorageService.getCurrentUser();
+      var headerCfg = getHeaderConfig(AppState.screen, currentUser);
+
+      var alwaysGearHtml = '<button id="btn-always-admin-gear" type="button" title="Panel de Administrador" aria-label="Panel de Administrador" class="fixed top-3.5 right-3.5 sm:right-6 z-50 w-10 h-10 rounded-full bg-white hover:bg-pasture-50 text-pasture-900 border border-earth-300 shadow-md flex items-center justify-center text-lg btn-touch">' +
+        '⚙️' +
+      '</button>';
+
+      var headerHtml = '';
+      if (headerCfg) {
+        var backBtnHtml = headerCfg.backTo
+          ? '<button id="btn-header-back" type="button" class="btn-touch px-3 rounded-xl bg-earth-100 hover:bg-earth-200 text-earth-900 font-bold text-sm flex items-center gap-1"><span>←</span><span class="hidden sm:inline">Atrás</span></button>'
+          : '<div class="w-9 h-9 rounded-xl bg-pasture-600 text-white flex items-center justify-center text-lg shadow-xs">🐄</div>';
+        var userChipHtml = headerCfg.showUserChip && currentUser
+          ? '<button id="btn-header-profile" type="button" class="btn-touch px-3 rounded-xl bg-pasture-50 hover:bg-pasture-100 border border-pasture-200 text-pasture-900 text-xs font-bold flex items-center gap-1.5"><span>👤</span><span class="max-w-[110px] truncate">' + escapeHtml(currentUser.name.split(' ')[0]) + '</span></button>'
+          : '';
+
+        headerHtml = '<header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-earth-200/80">' +
+          '<div class="max-w-3xl mx-auto px-4 pr-16 sm:pr-20 h-16 flex items-center justify-between gap-2">' +
+            '<div class="flex items-center gap-2.5 min-w-0">' +
+              backBtnHtml +
+              '<h2 class="text-lg sm:text-xl font-extrabold text-pasture-950 truncate">' + escapeHtml(headerCfg.title) + '</h2>' +
+            '</div>' +
+            userChipHtml +
+          '</div>' +
+        '</header>';
+      } else {
+        headerHtml = '<header class="sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-earth-200/60">' +
+          '<div class="max-w-3xl mx-auto px-4 pr-16 sm:pr-20 h-14 flex items-center justify-between gap-2">' +
+            '<div class="flex items-center gap-2">' +
+              '<div class="w-8 h-8 rounded-xl bg-pasture-600 text-white flex items-center justify-center text-base shadow-xs">🐄</div>' +
+              '<span class="text-sm font-extrabold text-pasture-950">' + escapeHtml(StorageService.getSiteConfig().appName) + '</span>' +
+            '</div>' +
+            '<span class="text-[11px] font-semibold text-earth-700">Gestión Ganadera</span>' +
+          '</div>' +
+        '</header>';
+      }
+
+      var showBottomNav = currentUser && AppState.screen !== 'animal-form' && AppState.screen !== 'admin';
+      var bottomNavHtml = showBottomNav ? renderBottomNav(AppState.screen) : '';
+
+      var screenHtml = '';
+      switch (AppState.screen) {
+        case 'welcome':
+          screenHtml = renderWelcomeScreen();
+          break;
+        case 'register':
+          screenHtml = renderRegisterScreen();
+          break;
+        case 'login':
+          screenHtml = renderLoginScreen();
+          break;
+        case 'home':
+          screenHtml = renderHomeScreen(currentUser);
+          break;
+        case 'animals':
+          screenHtml = renderAnimalsListScreen(currentUser);
+          break;
+        case 'animal-form':
+          screenHtml = renderAnimalFormScreen(currentUser);
+          break;
+        case 'animal-detail':
+          screenHtml = renderAnimalDetailScreen(currentUser);
+          break;
+        case 'vaccine-form':
+          screenHtml = renderVaccineFormScreen(currentUser);
+          break;
+        case 'birth-form':
+          screenHtml = renderBirthFormScreen(currentUser);
+          break;
+        case 'health':
+          screenHtml = renderHealthScreen(currentUser);
+          break;
+        case 'reports':
+          screenHtml = renderReportsScreen(currentUser);
+          break;
+        case 'settings':
+          screenHtml = renderSettingsScreen(currentUser);
+          break;
+        case 'admin':
+          screenHtml = renderAdminPanelScreen(currentUser);
+          break;
+        default:
+          screenHtml = renderWelcomeScreen();
+      }
+
+      app.innerHTML = '<div class="min-h-dvh flex flex-col justify-between bg-cream-50/70">' +
+        '<div>' +
+          headerHtml +
+          '<main class="max-w-5xl mx-auto w-full px-4 sm:px-6 pt-4' + (showBottomNav ? ' safe-bottom' : ' pb-6') + '">' +
+            screenHtml +
+          '</main>' +
+        '</div>' +
+        alwaysGearHtml +
+        bottomNavHtml +
+        '<footer class="w-full bg-[#121007] text-[#a7a69f] text-xs py-3 px-4 text-center border-t border-white/10">' +
+          '© 2026 Mi Ganaderia · Todos los derechos reservados · <span class="text-[#f0dfa2] font-semibold">DR WEB</span>' +
+        '</footer>' +
+      '</div>';
+
+      attachDynamicEvents(currentUser);
+    }
+
+    function attachDynamicEvents(currentUser) {
+      var btnAlwaysGear = document.getElementById('btn-always-admin-gear');
+      if (btnAlwaysGear) {
+        btnAlwaysGear.addEventListener('click', openAdminAccessModal);
+      }
+
+      var backBtn = document.getElementById('btn-header-back');
+      if (backBtn) {
+        backBtn.addEventListener('click', function() {
+          var cfg = getHeaderConfig(AppState.screen, currentUser);
+          if (cfg && cfg.backTo) navigate(cfg.backTo);
+        });
+      }
+      var profileChip = document.getElementById('btn-header-profile');
+      if (profileChip) {
+        profileChip.addEventListener('click', function() { navigate('settings'); });
+      }
+
+      var navBtns = document.querySelectorAll('[data-nav]');
+      for (var n = 0; n < navBtns.length; n++) {
+        navBtns[n].addEventListener('click', function() {
+          navigate(this.getAttribute('data-nav'));
+        });
+      }
+
+      var goBtns = document.querySelectorAll('[data-go]');
+      for (var g = 0; g < goBtns.length; g++) {
+        goBtns[g].addEventListener('click', function() {
+          navigate(this.getAttribute('data-go'));
+        });
+      }
+
+      var openAnimalBtns = document.querySelectorAll('[data-open-animal]');
+      for (var o = 0; o < openAnimalBtns.length; o++) {
+        openAnimalBtns[o].addEventListener('click', function() {
+          navigate('animal-detail', { selectedAnimalId: this.getAttribute('data-open-animal') });
+        });
+      }
+
+      var btnGoLogin = document.getElementById('btn-go-login');
+      if (btnGoLogin) btnGoLogin.addEventListener('click', function() { navigate('login'); });
+
+      var btnGoRegister = document.getElementById('btn-go-register');
+      if (btnGoRegister) btnGoRegister.addEventListener('click', function() { navigate('register'); });
+
+      var btnOpenAdminWelcome = document.getElementById('btn-open-admin-welcome');
+      if (btnOpenAdminWelcome) btnOpenAdminWelcome.addEventListener('click', openAdminAccessModal);
+
+      var btnOpenAdminSettings = document.getElementById('btn-open-admin-settings');
+      if (btnOpenAdminSettings) btnOpenAdminSettings.addEventListener('click', openAdminAccessModal);
+
+      var btnDemo = document.getElementById('btn-demo-quick');
+      if (btnDemo) {
+        btnDemo.addEventListener('click', async function() {
+          var demoEmail = 'demo@miganaderia.app';
+          var demoPass = '1234';
+          var loginRes = await StorageService.loginUser(demoEmail, demoPass);
+          var uid = null;
+          if (loginRes.ok) {
+            uid = loginRes.user.id;
+          } else {
+            var regRes = await StorageService.registerUser({
+              name: 'Don Mateo · Finca La Esperanza',
+              email: demoEmail,
+              phone: '+57 300 456 7890',
+              password: demoPass
+            });
+            if (regRes.ok) uid = regRes.user.id;
+          }
+          if (uid) {
+            StorageService.seedDemoDataForUser(uid);
+            showToast('Finca de ejemplo cargada.');
+            navigate('home');
+          }
+        });
+      }
+
+      var btnBackWelcomeReg = document.getElementById('btn-back-welcome-reg');
+      if (btnBackWelcomeReg) btnBackWelcomeReg.addEventListener('click', function() { navigate('welcome'); });
+
+      var btnLinkLogin = document.getElementById('btn-link-login');
+      if (btnLinkLogin) btnLinkLogin.addEventListener('click', function() { navigate('login'); });
+
+      var formRegister = document.getElementById('form-register');
+      if (formRegister) {
+        formRegister.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          var name = document.getElementById('reg-name').value;
+          var email = document.getElementById('reg-email').value;
+          var phone = document.getElementById('reg-phone').value;
+          var password = document.getElementById('reg-password').value;
+          var confirm = document.getElementById('reg-confirm').value;
+
+          if (password !== confirm) {
+            showToast('Las contraseñas no coinciden.', 'error');
+            return;
+          }
+
+          var res = await StorageService.registerUser({ name: name, email: email, phone: phone, password: password });
+          if (!res.ok) {
+            showToast(res.error, 'error');
+            return;
+          }
+          showToast('¡Cuenta creada con éxito!');
+          navigate('home');
+        });
+      }
+
+      var btnBackWelcomeLog = document.getElementById('btn-back-welcome-log');
+      if (btnBackWelcomeLog) btnBackWelcomeLog.addEventListener('click', function() { navigate('welcome'); });
+
+      var btnLinkRegister = document.getElementById('btn-link-register');
+      if (btnLinkRegister) btnLinkRegister.addEventListener('click', function() { navigate('register'); });
+
+      var formLogin = document.getElementById('form-login');
+      if (formLogin) {
+        formLogin.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          var email = document.getElementById('login-email').value;
+          var password = document.getElementById('login-password').value;
+          var res = await StorageService.loginUser(email, password);
+          if (!res.ok) {
+            showToast(res.error, 'error');
+            return;
+          }
+          showToast('¡Bienvenido de nuevo!');
+          navigate('home');
+        });
+      }
+
+      var btnForgot = document.getElementById('btn-forgot-password');
+      if (btnForgot) {
+        btnForgot.addEventListener('click', function() {
+          openModal(
+            '<h3 class="text-lg font-extrabold text-pasture-950">Recuperar contraseña</h3>' +
+            '<p class="text-xs text-earth-700 mt-1">Ingresa tu correo registrado y define una nueva contraseña.</p>' +
+            '<form id="form-reset-pass" class="mt-3 space-y-3">' +
+              '<input id="reset-email" type="email" required placeholder="tu@correo.com" class="input-field" />' +
+              '<input id="reset-new-pass" type="password" required minlength="4" placeholder="Nueva contraseña (mín. 4 caracteres)" class="input-field" />' +
+              '<div class="flex gap-2 pt-1">' +
+                '<button type="button" id="btn-cancel-reset" class="flex-1 btn-touch rounded-xl bg-earth-100 text-earth-900 font-bold text-sm">Cancelar</button>' +
+                '<button type="submit" class="flex-1 btn-touch rounded-xl bg-pasture-600 text-white font-bold text-sm">Actualizar</button>' +
+              '</div>' +
+            '</form>'
+          );
+          document.getElementById('btn-cancel-reset').addEventListener('click', closeModal);
+          document.getElementById('form-reset-pass').addEventListener('submit', function(ev) {
+            ev.preventDefault();
+            var em = document.getElementById('reset-email').value;
+            var np = document.getElementById('reset-new-pass').value;
+            var r = StorageService.resetPasswordByEmail(em, np);
+            if (!r.ok) {
+              showToast(r.error, 'error');
+              return;
+            }
+            closeModal();
+            showToast('Contraseña actualizada. Ya puedes entrar.');
+          });
+        });
+      }
+
+      var btnHomeAddAnimal = document.getElementById('btn-home-add-animal');
+      if (btnHomeAddAnimal) {
+        btnHomeAddAnimal.addEventListener('click', function() { navigate('animal-form', { editingAnimalId: null }); });
+      }
+
+      var searchInput = document.getElementById('input-search-animals');
+      if (searchInput) {
+        searchInput.addEventListener('input', function() {
+          AppState.searchQuery = this.value;
+          renderApp();
+          var reInput = document.getElementById('input-search-animals');
+          if (reInput) {
+            reInput.focus();
+            var len = reInput.value.length;
+            reInput.setSelectionRange(len, len);
+          }
+        });
+      }
+
+      var btnClearSearch = document.getElementById('btn-clear-search');
+      if (btnClearSearch) {
+        btnClearSearch.addEventListener('click', function() {
+          AppState.searchQuery = '';
+          renderApp();
+        });
+      }
+
+      var btnFabAdd = document.getElementById('btn-fab-add-animal');
+      if (btnFabAdd) {
+        btnFabAdd.addEventListener('click', function() { navigate('animal-form', { editingAnimalId: null }); });
+      }
+
+      var photoInput = document.getElementById('input-animal-photo');
+      if (photoInput) {
+        photoInput.addEventListener('change', async function() {
+          var file = this.files && this.files[0];
+          if (!file) return;
+          try {
+            AppState.draftPhoto = await compressImageFile(file, 800, 0.72);
+            renderApp();
+            showToast('Foto lista para guardar.');
+          } catch (err) {
+            showToast(err.message || 'No se pudo cargar la foto.', 'error');
+          }
+        });
+      }
+
+      var btnRemovePhoto = document.getElementById('btn-remove-photo');
+      if (btnRemovePhoto) {
+        btnRemovePhoto.addEventListener('click', function() {
+          AppState.draftPhoto = '';
+          renderApp();
+        });
+      }
+
+      var sexRadios = document.querySelectorAll('input[name="animal-sex"]');
+      for (var s = 0; s < sexRadios.length; s++) {
+        sexRadios[s].addEventListener('change', function() {
+          var labels = document.querySelectorAll('input[name="animal-sex"]');
+          for (var k = 0; k < labels.length; k++) {
+            var lbl = labels[k].parentElement;
+            var isChecked = labels[k].checked;
+            var val = labels[k].value;
+            if (val === 'Hembra') {
+              lbl.className = 'btn-touch rounded-2xl border-2 p-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-sm ' +
+                (isChecked ? 'border-pasture-600 bg-pasture-50 text-pasture-900' : 'border-earth-200 bg-white text-earth-700');
+            } else {
+              lbl.className = 'btn-touch rounded-2xl border-2 p-3 flex items-center justify-center gap-2 cursor-pointer font-bold text-sm ' +
+                (isChecked ? 'border-earth-600 bg-earth-100 text-earth-950' : 'border-earth-200 bg-white text-earth-700');
+            }
+          }
+        });
+      }
+
+      var formAnimal = document.getElementById('form-animal');
+      if (formAnimal && currentUser) {
+        formAnimal.addEventListener('submit', function(e) {
+          e.preventDefault();
+          var codeName = document.getElementById('animal-code').value.trim();
+          var breed = document.getElementById('animal-breed').value.trim();
+          var birthDate = document.getElementById('animal-birth').value;
+          var checkedSex = document.querySelector('input[name="animal-sex"]:checked');
+          var sex = checkedSex ? checkedSex.value : 'Hembra';
+          var notes = document.getElementById('animal-notes').value.trim();
+
+          if (!codeName || !breed || !birthDate) {
+            showToast('Completa identificación, raza y fecha de nacimiento.', 'error');
+            return;
+          }
+
+          var saved = StorageService.saveAnimal(currentUser.id, {
+            id: AppState.editingAnimalId || undefined,
+            codeName: codeName,
+            breed: breed,
+            birthDate: birthDate,
+            sex: sex,
+            photo: AppState.draftPhoto || '',
+            notes: notes
+          });
+
+          AppState.draftPhoto = '';
+          showToast(AppState.editingAnimalId ? 'Datos del animal actualizados.' : 'Animal guardado en tu ganado.');
+          navigate('animal-detail', { selectedAnimalId: saved.id, editingAnimalId: null });
+        });
+      }
+
+      var btnDetailVac = document.getElementById('btn-detail-add-vaccine');
+      if (btnDetailVac) {
+        btnDetailVac.addEventListener('click', function() {
+          navigate('vaccine-form', { preselectedVaccineAnimalId: AppState.selectedAnimalId });
+        });
+      }
+
+      var btnDetailBirth = document.getElementById('btn-detail-add-birth');
+      if (btnDetailBirth) {
+        btnDetailBirth.addEventListener('click', function() {
+          navigate('birth-form', { preselectedBirthAnimalId: AppState.selectedAnimalId });
+        });
+      }
+
+      var btnEditAnimal = document.getElementById('btn-edit-animal');
+      if (btnEditAnimal) {
+        btnEditAnimal.addEventListener('click', function() {
+          navigate('animal-form', { editingAnimalId: AppState.selectedAnimalId });
+        });
+      }
+
+      var btnDeleteAnimal = document.getElementById('btn-delete-animal');
+      if (btnDeleteAnimal && currentUser) {
+        btnDeleteAnimal.addEventListener('click', function() {
+          openModal(
+            '<h3 class="text-lg font-extrabold text-pasture-950">¿Eliminar este animal?</h3>' +
+            '<p class="text-xs text-earth-700 mt-1">Se borrarán también su historial de vacunas y partos asociados. Esta acción no se puede deshacer.</p>' +
+            '<div class="flex gap-2.5 mt-4">' +
+              '<button type="button" id="btn-cancel-del" class="flex-1 btn-touch rounded-xl bg-earth-100 text-earth-900 font-bold text-sm">Cancelar</button>' +
+              '<button type="button" id="btn-confirm-del" class="flex-1 btn-touch rounded-xl bg-red-600 text-white font-bold text-sm">Sí, eliminar</button>' +
+            '</div>'
+          );
+          document.getElementById('btn-cancel-del').addEventListener('click', closeModal);
+          document.getElementById('btn-confirm-del').addEventListener('click', function() {
+            StorageService.deleteAnimal(currentUser.id, AppState.selectedAnimalId);
+            AppState.selectedAnimalId = null;
+            closeModal();
+            showToast('Animal eliminado.');
+            navigate('animals');
+          });
+        });
+      }
+
+      var btnEmptyVacAdd = document.getElementById('btn-empty-vac-add-animal');
+      if (btnEmptyVacAdd) btnEmptyVacAdd.addEventListener('click', function() { navigate('animal-form', { editingAnimalId: null }); });
+
+      var formVaccine = document.getElementById('form-vaccine');
+      if (formVaccine && currentUser) {
+        formVaccine.addEventListener('submit', function(e) {
+          e.preventDefault();
+          var animalId = document.getElementById('vac-animal').value;
+          var vaccineName = document.getElementById('vac-name').value.trim();
+          var appliedDate = document.getElementById('vac-date').value;
+          var nextDoseDate = document.getElementById('vac-next').value;
+          var dose = document.getElementById('vac-dose').value.trim();
+          var appliedBy = document.getElementById('vac-by').value.trim();
+          var notes = document.getElementById('vac-notes').value.trim();
+
+          if (!animalId || !vaccineName || !appliedDate) {
+            showToast('Selecciona el animal, vacuna y fecha de aplicación.', 'error');
+            return;
+          }
+
+          StorageService.addVaccine(currentUser.id, {
+            animalId: animalId,
+            vaccineName: vaccineName,
+            appliedDate: appliedDate,
+            nextDoseDate: nextDoseDate || '',
+            dose: dose,
+            appliedBy: appliedBy,
+            notes: notes
+          });
+
+          showToast('Vacuna registrada correctamente.');
+          var targetScreen = AppState.preselectedVaccineAnimalId ? 'animal-detail' : 'health';
+          AppState.preselectedVaccineAnimalId = null;
+          navigate(targetScreen);
+        });
+      }
+
+      var btnEmptyBirthAdd = document.getElementById('btn-empty-birth-add-animal');
+      if (btnEmptyBirthAdd) btnEmptyBirthAdd.addEventListener('click', function() { navigate('animal-form', { editingAnimalId: null }); });
+
+      var birthCountSelect = document.getElementById('birth-count');
+      if (birthCountSelect) {
+        birthCountSelect.addEventListener('change', function() {
+          var newCount = Number(this.value) || 1;
+          var currentInputs = document.querySelectorAll('[data-calf-index]');
+          var vals = [];
+          for (var c = 0; c < currentInputs.length; c++) {
+            vals.push(currentInputs[c].value);
+          }
+          var nextArr = [];
+          for (var i = 0; i < newCount; i++) {
+            nextArr.push(vals[i] || '');
+          }
+          AppState.draftBirthCalves = nextArr;
+          var container = document.getElementById('calves-fields-container');
+          if (container) {
+            var html = '';
+            for (var j = 0; j < newCount; j++) {
+              html += '<input type="text" data-calf-index="' + j + '" value="' + escapeHtml(nextArr[j] || '') + '" placeholder="Identificación o nombre cría #' + (j + 1) + '" class="input-field" />';
+            }
+            container.innerHTML = html;
+          }
+        });
+      }
+
+      var formBirth = document.getElementById('form-birth');
+      if (formBirth && currentUser) {
+        formBirth.addEventListener('submit', function(e) {
+          e.preventDefault();
+          var motherId = document.getElementById('birth-mother').value;
+          var birthDate = document.getElementById('birth-date').value;
+          var calvesCount = Number(document.getElementById('birth-count').value) || 1;
+          var status = document.getElementById('birth-status').value;
+          var notes = document.getElementById('birth-notes').value.trim();
+
+          var calfInputs = document.querySelectorAll('[data-calf-index]');
+          var calvesNames = [];
+          for (var c = 0; c < calfInputs.length; c++) {
+            var v = calfInputs[c].value.trim();
+            if (v) calvesNames.push(v);
+          }
+
+          StorageService.addBirth(currentUser.id, {
+            motherId: motherId,
+            birthDate: birthDate,
+            calvesCount: calvesCount,
+            calvesNames: calvesNames,
+            status: status,
+            notes: notes
+          });
+
+          showToast('Parto registrado con éxito.');
+          var targetScreen = AppState.preselectedBirthAnimalId ? 'animal-detail' : 'home';
+          AppState.preselectedBirthAnimalId = null;
+          navigate(targetScreen);
+        });
+      }
+
+      var healthTabs = document.querySelectorAll('[data-health-filter]');
+      for (var h = 0; h < healthTabs.length; h++) {
+        healthTabs[h].addEventListener('click', function() {
+          AppState.healthFilter = this.getAttribute('data-health-filter');
+          renderApp();
+        });
+      }
+
+      var btnHealthAddVac = document.getElementById('btn-health-add-vaccine');
+      if (btnHealthAddVac) {
+        btnHealthAddVac.addEventListener('click', function() {
+          navigate('vaccine-form', { preselectedVaccineAnimalId: null });
+        });
+      }
+
+      var formProfile = document.getElementById('form-profile');
+      if (formProfile && currentUser) {
+        formProfile.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          var res = await StorageService.updateProfile(currentUser.id, {
+            name: document.getElementById('prof-name').value,
+            phone: document.getElementById('prof-phone').value,
+            email: document.getElementById('prof-email').value
+          });
+          if (!res.ok) {
+            showToast(res.error, 'error');
+            return;
+          }
+          showToast('Perfil actualizado.');
+          renderApp();
+        });
+      }
+
+      var btnExport = document.getElementById('btn-export-json');
+      if (btnExport && currentUser) {
+        btnExport.addEventListener('click', function() {
+          var jsonStr = StorageService.exportUserBackup(currentUser.id);
+          var blob = new Blob([jsonStr], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'mi-ganaderia-respaldo-' + new Date().toISOString().slice(0, 10) + '.json';
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('Respaldo JSON descargado.');
+        });
+      }
+
+      var btnLogout = document.getElementById('btn-logout');
+      if (btnLogout) {
+        btnLogout.addEventListener('click', function() {
+          StorageService.logout();
+          AppState.searchQuery = '';
+          AppState.selectedAnimalId = null;
+          AppState.editingAnimalId = null;
+          showToast('Sesión cerrada.');
+          navigate('welcome');
+        });
+      }
+
+      var btnReauthAdmin = document.getElementById('btn-reauth-admin');
+      if (btnReauthAdmin) btnReauthAdmin.addEventListener('click', openAdminAccessModal);
+
+      var btnLockAdmin = document.getElementById('btn-lock-admin');
+      if (btnLockAdmin) {
+        btnLockAdmin.addEventListener('click', function() {
+          AppState.isAdminAuthenticated = false;
+          showToast('Panel de administrador bloqueado.');
+          navigate(currentUser ? 'settings' : 'welcome');
+        });
+      }
+
+      var btnConnectCloud = document.getElementById('btn-admin-connect-cloud');
+      if (btnConnectCloud) {
+        btnConnectCloud.addEventListener('click', async function() {
+          var apiKey = document.getElementById('admin-fb-apikey').value.trim();
+          var projectId = document.getElementById('admin-fb-projectid').value.trim();
+          var appId = document.getElementById('admin-fb-appid').value.trim();
+          if (!apiKey || !projectId) {
+            showToast('Completa API Key y Project ID.', 'error');
+            return;
+          }
+          StorageService.saveFirebaseMeta({
+            apiKey: apiKey,
+            projectId: projectId,
+            appId: appId,
+            enabled: true
+          });
+          var res = await StorageService.initCloudSync();
+          if (res.ok) {
+            showToast('Sincronización en tiempo real activa en todos los dispositivos.');
+            renderApp();
+          } else {
+            showToast('No se pudo conectar: ' + (res.error || 'verifica las credenciales'), 'error');
+          }
+        });
+      }
+
+      var btnPushAll = document.getElementById('btn-admin-push-all');
+      if (btnPushAll) {
+        btnPushAll.addEventListener('click', async function() {
+          var apiKey = document.getElementById('admin-fb-apikey').value.trim();
+          var projectId = document.getElementById('admin-fb-projectid').value.trim();
+          var appId = document.getElementById('admin-fb-appid').value.trim();
+          if (apiKey && projectId) {
+            StorageService.saveFirebaseMeta({
+              apiKey: apiKey,
+              projectId: projectId,
+              appId: appId,
+              enabled: true
+            });
+          }
+          var res = await StorageService.pushAllLocalToCloud();
+          if (res.ok) {
+            showToast('Todo sincronizado en la nube para todos los dispositivos.');
+            renderApp();
+          } else {
+            showToast(res.error || 'Error al sincronizar.', 'error');
+          }
+        });
+      }
+
+      var formAdminSiteCfg = document.getElementById('form-admin-site-config');
+      if (formAdminSiteCfg) {
+        formAdminSiteCfg.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          var appNameVal = document.getElementById('adm-app-name').value.trim();
+          var badgeVal = document.getElementById('adm-badge').value.trim();
+          var taglineVal = document.getElementById('adm-tagline').value.trim();
+          var bannerVal = document.getElementById('adm-banner').value.trim();
+          var breedsRaw = document.getElementById('adm-breeds').value;
+          var vaccinesRaw = document.getElementById('adm-vaccines').value;
+
+          var breedsList = breedsRaw.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+          var vaccinesList = vaccinesRaw.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+
+          StorageService.saveSiteConfig({
+            appName: appNameVal || DEFAULT_SITE_CONFIG.appName,
+            badgeText: badgeVal || DEFAULT_SITE_CONFIG.badgeText,
+            tagline: taglineVal || DEFAULT_SITE_CONFIG.tagline,
+            announcementBanner: bannerVal,
+            breeds: breedsList.length ? breedsList : DEFAULT_SITE_CONFIG.breeds,
+            vaccines: vaccinesList.length ? vaccinesList : DEFAULT_SITE_CONFIG.vaccines
+          }, true);
+
+          document.title = (appNameVal || DEFAULT_SITE_CONFIG.appName) + ' — Gestión Ganadera';
+          showToast('Cambios guardados y enviados a todos los dispositivos.');
+          renderApp();
+        });
+      }
+
+      var delUserBtns = document.querySelectorAll('[data-admin-del-user]');
+      for (var d = 0; d < delUserBtns.length; d++) {
+        delUserBtns[d].addEventListener('click', function() {
+          var targetUserId = this.getAttribute('data-admin-del-user');
+          StorageService.deleteUserById(targetUserId);
+          showToast('Usuario eliminado.');
+          renderApp();
+        });
+      }
+
+      var formAdminPass = document.getElementById('form-admin-pass');
+      if (formAdminPass) {
+        formAdminPass.addEventListener('submit', function(e) {
+          e.preventDefault();
+          var newCode = document.getElementById('adm-new-code').value.trim();
+          if (newCode.length < 4) {
+            showToast('La clave debe tener al menos 4 caracteres.', 'error');
+            return;
+          }
+          StorageService.setAdminCode(newCode);
+          document.getElementById('adm-new-code').value = '';
+          showToast('Clave de administrador actualizada.');
+        });
+      }
+    }
+
+    (async function bootApp() {
+      var siteCfg = StorageService.getSiteConfig();
+      document.title = siteCfg.appName + ' — Gestión Ganadera';
+
+      var fbMeta = StorageService.getFirebaseMeta();
+      if (fbMeta && fbMeta.enabled && fbMeta.apiKey && fbMeta.projectId) {
+        await StorageService.initCloudSync(fbMeta);
+      }
+
+      var user = StorageService.getCurrentUser();
+      AppState.screen = user ? 'home' : 'welcome';
+      renderApp();
+    })();
+  </script>
+</body>
+</html>
